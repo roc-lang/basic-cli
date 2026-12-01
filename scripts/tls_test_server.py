@@ -25,9 +25,15 @@ TLS_DIR = Path(__file__).resolve().parent.parent / "tests" / "tls"
 ECHO_PORT = 8443
 HTTPS_PORT = 9443
 
-context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-context.minimum_version = ssl.TLSVersion.TLSv1_2
-context.load_cert_chain(TLS_DIR / "localhost-cert.pem", TLS_DIR / "localhost-key.pem")
+
+def server_context() -> ssl.SSLContext:
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    context.load_cert_chain(TLS_DIR / "localhost-cert.pem", TLS_DIR / "localhost-key.pem")
+    return context
+
+
+context = server_context()
 
 
 def echo(conn: socket.socket) -> None:
