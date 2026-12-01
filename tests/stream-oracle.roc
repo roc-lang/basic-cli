@@ -59,7 +59,7 @@ main! = |args| {
 				trust = match trust_name {
 					"default" => Default
 					"danger" => DangerAcceptInvalidCerts
-					path => AddPem(Path.read_bytes!(Path.unix(path)) ?? [])
+					pem => AddPem(parse_bytes(pem))
 				}
 				result = Tcp.connect_tls!(host, to_u16(data_port), { connect_timeout: millis(ms), io_timeout: Duration.seconds(5), tls: { trust } })
 				$conn = match result {

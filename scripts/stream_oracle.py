@@ -928,7 +928,12 @@ def connect(session: Session, step: dict) -> str | None:
         if transport == "tls":
             trust = step.get("trust", "pem")
             host = step.get("host", "localhost")
-            command = f"connect_tls {host} {port} {ms} {CERT if trust == 'pem' else trust}"
+            trust_arg = trust
+            if trust == "pem":
+                # Send bytes so the client needn't interpret the helper's native path.
+                with open(CERT, "rb") as certificate:
+                    trust_arg = bytes_csv(certificate.read())
+            command = f"connect_tls {host} {port} {ms} {trust_arg}"
             if trust == "default":
                 expected_reason = "UnknownIssuer"
             elif host != "localhost" and trust == "pem":
