@@ -279,6 +279,54 @@ against a debug host. It rejects memory errors, definite/indirect leaks and a
 non-zero live-handle total, and tracks file descriptors. Runtime reactor
 descriptors and reachable service state can remain until process exit.
 
+### Correctness oracles
+
+Example cases check the outputs someone thought to write down. An oracle checks
+every result against a model of the documented rules, over sessions that a
+seeded generator builds to stress the unhappy paths.
+
+`tests/tcp-oracle.roc` is a `Tcp.Connection` client that only obeys commands.
+`scripts/tcp_oracle.py` is everything else:
+
+- a peer that fragments its sends and sends records longer than the limit,
+  invalid UTF-8 and binary data;
+- end of input and resets from that peer, and a peer that stops reading so
+  that writes time out;
+- a model of the read, limit, discard, timeout, stream and write rules that
+  checks every reply.
+
+For example, the model requires that a timed-out read consumes nothing, and
+that a failed write reaches the peer only as a prefix, with nothing more of it
+sent later. A failing session is shrunk to a shorter trace and printed with its
+seed.
+
+The suite runs a fixed campaign (`helper: "tcp-oracle"` in
+`scripts/test_spec.json`), so CI runs it on every target and under Valgrind.
+To run a longer campaign or replay a failure, build the fixture and start the
+oracle yourself:
+
+```sh
+roc build tests/tcp-oracle.roc --output=target/tcp-oracle
+python3 scripts/tcp_oracle.py --fixture target/tcp-oracle --sessions 2000 --seed random
+python3 scripts/tcp_oracle.py --fixture target/tcp-oracle --wrap "valgrind -q --error-exitcode=99"
+python3 scripts/tcp_oracle.py --fixture target/tcp-oracle --replay failure.json
+```
+
+`BASIC_CLI_ORACLE_SESSIONS` and `BASIC_CLI_ORACLE_SEED` change the campaign that
+`scripts/test.py` runs. `BASIC_CLI_ORACLE_VERBOSE=1` prints each step. Under
+`scripts/test.py` the fixture prints the failure report, and the oracle also
+writes it to `target/tcp-oracle-failure.txt` in case the fixture crashed. The
+model has its own tests:
+
+```sh
+python3 -m unittest scripts/test_tcp_oracle.py
+```
+
+When you change a documented rule of `Tcp.Connection`, change the model and its
+tests with it. When you add a module that shares `src/socket.rs`, such as
+`UnixSocket`, or a transport, such as TLS, give the fixture the new way to
+connect and run the same campaign.
+
 For faster local iterations when the platform host is already built:
 
 ```sh

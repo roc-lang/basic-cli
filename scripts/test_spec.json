@@ -1287,6 +1287,18 @@
       ]
     },
     {
+      "path": "tests/tcp-oracle.roc",
+      "cases": [
+        {
+          "name": "model-checked-sessions",
+          "helper": "tcp-oracle",
+          "live_handles": 0,
+          "timeout": 120,
+          "stdout_contains": ["sessions passed (seeds "]
+        }
+      ]
+    },
+    {
       "path": "tests/sqlite.roc",
       "cases": [
         {

@@ -242,6 +242,9 @@ def helper_server(name: str | None) -> Iterator[None]:
     elif name == "tls":
         args = [sys.executable, str(ROOT / "scripts" / "tls_test_server.py")]
         port = 8443
+    elif name == "tcp-oracle":
+        args = [sys.executable, str(ROOT / "scripts" / "tcp_oracle.py")]
+        port = 8095
     else:
         raise SystemExit(f"Unknown helper server: {name}")
     process = subprocess.Popen(args, cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)

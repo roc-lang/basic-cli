@@ -70,6 +70,8 @@ jobs:
       - uses: ./.github/actions/linker-inputs-cache
       - name: Test release tooling
         run: python3 -m unittest scripts/test_check_release_version.py scripts/test_check_release_branch.py scripts/test_check_version_bump.py scripts/test_update_nix_release.py scripts/test_check_roc_nightly.py scripts/test_windows_runtime.py scripts/test_third_party_notices.py scripts/test_linker_inputs.py
+      - name: Test the TCP oracle's model
+        run: python3 -m unittest scripts/test_tcp_oracle.py
       - name: Check third-party notices are current
         run: python3 scripts/third_party_notices.py --check
       - name: Check Roc nightly pins are in sync
