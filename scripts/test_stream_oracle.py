@@ -5,10 +5,12 @@ the hand-written fixture state the same rules. A model that drifts from the
 platform's documented behaviour fails here rather than as a false alarm in a
 campaign.
 """
+import ssl
 import sys
 import threading
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -153,6 +155,30 @@ class Checking(unittest.TestCase):
         m = model(b"a\n\xff\nmuch too long\nb\n", eof=True)
         items = [("ok", b"a"), ("err", "BadUtf8@0"), ("err", "ReadLimitExceeded(8)"), ("ok", b"b")]
         self.assertIsNone(oracle.check_stream(m, items, LONG_MS, lambda s: oracle.read_line(s, 8), oracle.line_continues))
+
+
+class TlsPeerClose(unittest.TestCase):
+    def test_write_failure_keeps_reading_until_close(self):
+        peer = oracle.TlsPeer()
+        self.addCleanup(peer.close)
+        peer.handshaken.set()
+        peer.sock = Mock()
+        peer.sock.recv.side_effect = [BlockingIOError, b""]
+        peer.sock.send.side_effect = BrokenPipeError
+        session = Mock()
+        session.read.side_effect = [ssl.SSLWantReadError, b"last bytes", b""]
+
+        def wrap_bio(incoming, outgoing, *, server_side):
+            outgoing.write(b"pending TLS record")
+            return session
+
+        with patch.object(peer.context, "wrap_bio", side_effect=wrap_bio), \
+                patch("select.select", side_effect=lambda reads, writes, errors, timeout: (reads, writes, errors)):
+            peer._pump()
+
+        self.assertTrue(peer.saw_close.is_set())
+        self.assertEqual(peer.received, b"last bytes")
+        self.assertEqual(peer.sock.recv.call_count, 2)
 
 
 class FakePeer:

@@ -570,14 +570,19 @@ class TlsPeer(Peer):
         next_piece_at = 0.0
         delay_s = 0.0
         shutdown_after_flush = False
+        can_send = True
         import select
         while not self.stopped.is_set():
             reading = not self.handshaken.is_set() or self.reading.is_set()
-            try:
-                select.select([self.sock] if reading else [], [self.sock] if unsent else [], [], 0.01)
-            except (OSError, ValueError):
-                return
-            if reading:
+            if reading or unsent:
+                readable, _, _ = select.select(
+                    [self.sock] if reading else [], [self.sock] if unsent else [], [], 0.01
+                )
+            else:
+                # Winsock select requires at least one socket, even with a timeout.
+                self.stopped.wait(0.01)
+                readable = []
+            if readable:
                 try:
                     data = self.sock.recv(256 * 1024)
                     if data:
@@ -606,16 +611,16 @@ class TlsPeer(Peer):
                         plain = session.read(256 * 1024)
                     except ssl.SSLWantReadError:
                         break
-                    except (ssl.SSLError, OSError):
+                    except OSError:
                         self.saw_close.set()
-                        break
+                        return
                     if not plain:
                         self.saw_close.set()
-                        break
+                        return
                     with self.lock:
                         self.received += plain
                         self.last_received = time.monotonic()
-            if self.handshaken.is_set() and not pieces and not shutdown_after_flush:
+            if can_send and self.handshaken.is_set() and not pieces and not shutdown_after_flush:
                 try:
                     kind, data, fragments, delay_ms = self.outgoing.get_nowait()
                 except queue.Empty:
@@ -639,7 +644,8 @@ class TlsPeer(Peer):
             if pieces and time.monotonic() >= next_piece_at:
                 session.write(pieces.pop(0))
                 next_piece_at = time.monotonic() + delay_s
-            unsent += outgoing.read()
+            if can_send:
+                unsent += outgoing.read()
             if unsent:
                 try:
                     sent = self.sock.send(unsent)
@@ -647,7 +653,11 @@ class TlsPeer(Peer):
                 except BlockingIOError:
                     pass
                 except OSError:
-                    return
+                    # The peer can close while our TLS records are still queued.
+                    # Keep reading so EOF or reset can confirm the close.
+                    can_send = False
+                    pieces.clear()
+                    unsent.clear()
             if shutdown_after_flush and not unsent:
                 try:
                     self.sock.shutdown(socket.SHUT_WR)
@@ -691,7 +701,8 @@ class Control:
         self.pid = int(hello[2])
 
     def call(self, command: str) -> tuple[list[str], float]:
-        started = time.monotonic()
+        # Older Windows Python versions use a coarse clock for monotonic().
+        started = time.perf_counter_ns()
         try:
             self.sock.sendall(command.encode() + b"\n")
             lines = []
@@ -701,7 +712,7 @@ class Control:
                     raise FixtureGone(f"the fixture closed the control connection during `{command[:80]}`")
                 line = raw.decode().rstrip("\n")
                 if line == ".":
-                    return lines, (time.monotonic() - started) * 1000
+                    return lines, (time.perf_counter_ns() - started) / 1_000_000
                 lines.append(line)
         except (OSError, socket.timeout) as error:
             raise FixtureGone(f"control connection failed during `{command[:80]}`: {error}") from error
