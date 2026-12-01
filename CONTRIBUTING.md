@@ -231,8 +231,9 @@ The operations can also be run independently:
 ./scripts/test.py --operation run --target x64musl --artifact-dir dist/example-binaries
 ```
 
-On Linux, run those native artifacts under Valgrind with the same cases and
-output assertions used by CI:
+On Linux, use Valgrind 3.28 or newer to run those native artifacts with the same
+cases and output assertions used by CI. Valgrind 3.28 fixed a Memcheck false
+positive on Roc tag union padding ([Valgrind bug 523434](https://bugs.kde.org/show_bug.cgi?id=523434)).
 
 ```sh
 ./scripts/test.py --operation run --target x64musl --artifact-dir dist/example-binaries --valgrind
@@ -278,6 +279,66 @@ Valgrind observes allocations, and runs the `tests/resource-lifetimes/` fixtures
 against a debug host. It rejects memory errors, definite/indirect leaks and a
 non-zero live-handle total, and tracks file descriptors. Runtime reactor
 descriptors and reachable service state can remain until process exit.
+
+### Correctness oracles
+
+Example cases check the outputs someone thought to write down. An oracle checks
+every result against a model of the documented rules, over sessions that a
+seeded generator builds to stress the unhappy paths. Each oracle is a Roc
+fixture that only obeys commands from a control connection, and a Python script
+that holds everything else: the misbehaving peer, the model and the generator.
+
+- **Streams** (`tests/stream-oracle.roc`, `scripts/stream_oracle.py`).
+  - `Tcp.Connection` over plain TCP and over TLS, and `UnixSocket.Connection`;
+    all three share `src/socket.rs`.
+  - The peer fragments its sends and sends records around the limit, invalid
+    UTF-8 and large blobs. It ends its output, resets the connection, and
+    stops reading so that writes time out.
+  - Over TLS, sessions also start with handshakes the trust options must reject.
+- **HTTP** (`tests/http-oracle.roc`, `scripts/http_oracle.py`).
+  - Two servers on different ports, so that redirects can cross origins.
+  - They script redirect chains with every form of `Location` (missing,
+    duplicated and invalid included), the four body framings, a body shorter
+    than declared, stalls around the idle timeout and request deadline, and
+    connections closed without a response.
+  - The model follows `platform/Http.roc` hop by hop. It checks every request
+    the servers saw (method, body, forwarded and dropped headers), then the
+    final status, length, headers and body.
+
+On Unix both fixtures catch SIGUSR1 and report their process id. The oracles
+then interrupt waiting calls and check that the call consumes nothing, and
+that the event stays pending until it is acknowledged.
+
+A failure prints its seed and a replayable trace or scenario. The stream oracle
+also shrinks the trace first. The suite runs fixed campaigns (the
+`stream-oracle` and `http-oracle` helpers in `scripts/test_spec.json`), so CI
+runs them on every target and under Valgrind. To run a longer campaign or replay
+a failure, build a fixture and start its oracle yourself:
+
+```sh
+roc build tests/stream-oracle.roc --output=target/stream-oracle
+python3 scripts/stream_oracle.py --fixture target/stream-oracle --transport tls --sessions 2000 --seed random
+python3 scripts/stream_oracle.py --fixture target/stream-oracle --wrap "valgrind -q --error-exitcode=99"
+python3 scripts/stream_oracle.py --fixture target/stream-oracle --replay failure.json
+
+roc build tests/http-oracle.roc --output=target/http-oracle
+python3 scripts/http_oracle.py --fixture target/http-oracle --scenarios 1000 --seed random
+```
+
+`BASIC_CLI_ORACLE_SESSIONS` and `BASIC_CLI_ORACLE_SEED` change the campaigns
+that `scripts/test.py` runs. `BASIC_CLI_ORACLE_VERBOSE=1` prints each stream
+step. Under `scripts/test.py` the fixture prints the failure report. The
+oracle also writes it to `target/stream-oracle-failure.txt` or
+`target/http-oracle-failure.txt`, in case the fixture crashed. The models have
+their own tests:
+
+```sh
+python3 -m unittest scripts/test_stream_oracle.py scripts/test_http_oracle.py
+```
+
+When you change a documented rule, change the model and its tests with it.
+When you add a transport that shares `src/socket.rs`, give the stream fixture a
+way to connect over it and the oracle a peer for it.
 
 For faster local iterations when the platform host is already built:
 
