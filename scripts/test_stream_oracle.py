@@ -1,4 +1,4 @@
-"""Tests of the model in scripts/tcp_oracle.py.
+"""Tests of the model in scripts/stream_oracle.py.
 
 The cases mirror the expectations in tests/tcp-server.roc, so the model and
 the hand-written fixture state the same rules. A model that drifts from the
@@ -12,8 +12,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import tcp_oracle as oracle  # noqa: E402
-from tcp_oracle import BLOCK, LONG_MS, TIMED_OUT, Exact, Model, UpTo  # noqa: E402
+import stream_oracle as oracle  # noqa: E402
+from stream_oracle import BLOCK, LONG_MS, TIMED_OUT, Exact, Model, UpTo  # noqa: E402
 
 
 def model(*sends: bytes, eof: bool = False) -> Model:
@@ -41,6 +41,12 @@ class ParseResult(unittest.TestCase):
             ("err", "BadUtf8@3"),
         )
         self.assertEqual(oracle.parse_result("garbage")[0], "unparsed")
+        # The transports share one model.
+        self.assertEqual(oracle.parse_result("Err(UnixSocketErr(TimedOut))"), TIMED_OUT)
+        self.assertEqual(
+            oracle.parse_result('Err(TlsErr({ detail: "x", host: "localhost", reason: UnknownIssuer }))'),
+            ("err", "TlsErr@UnknownIssuer"),
+        )
 
 
 class Reads(unittest.TestCase):
@@ -169,15 +175,35 @@ class Writes(unittest.TestCase):
         s.failed_write = (7, 100)
         s.peer.received += bytes([7]) * 40
         self.assertIsNone(s.settle())
-        self.assertEqual(len(s.expected), 40)
+        # Still open: more may follow until a later write or the end.
+        self.assertEqual((len(s.expected), s.failed_write), (0, (7, 100)))
+        self.assertIsNone(s.settle(complete=True))
+        self.assertEqual((len(s.expected), s.failed_write), (40, None))
 
-    def test_more_of_a_failed_write_may_not_arrive_later(self):
+    def test_more_of_a_failed_write_may_arrive_before_the_next_write(self):
+        # A TLS session flushes what it had buffered at the next call.
         s = self.session()
         s.failed_write = (7, 100)
         s.peer.received += bytes([7]) * 40
-        s.settle()
-        s.peer.received += bytes([7]) * 10
-        self.assertIn("no write sent", s.settle())
+        self.assertIsNone(s.settle())
+        s.peer.received += bytes([7]) * 10 + b"next"
+        self.assertIsNone(s.settle(then=b"next"))
+        self.assertEqual(bytes(s.expected), bytes([7]) * 50 + b"next")
+        self.assertIsNone(s.failed_write)
+
+    def test_nothing_of_a_failed_write_may_follow_a_later_write(self):
+        s = self.session()
+        s.failed_write = (7, 100)
+        s.peer.received += bytes([7]) * 40 + b"next" + bytes([7])
+        self.assertIsNotNone(s.settle(then=b"next"))
+
+    def test_a_settled_failed_write_cannot_grow(self):
+        s = self.session()
+        s.failed_write = (7, 100)
+        s.peer.received += bytes([7]) * 40
+        self.assertIsNone(s.settle(complete=True))
+        s.peer.received += bytes([7])
+        self.assertIn("no write sent", s.settle(complete=True))
 
     def test_a_zero_timeout_write_sends_nothing(self):
         s = self.session()

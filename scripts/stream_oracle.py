@@ -1,13 +1,21 @@
 #!/usr/bin/env python3
-"""Correctness oracle for `Tcp.Connection`, run end to end through the Roc host.
+"""Correctness oracle for byte streams, run end to end through the Roc host.
 
-`tests/tcp-oracle.roc` is a client that obeys commands sent over a control
+`tests/stream-oracle.roc` is a client that obeys commands sent over a control
 connection and replies with each result. This script is everything else: a
-peer that misbehaves on purpose (fragmented sends, records longer than the
-limit, invalid UTF-8, end of input, resets, a peer that stops reading) and a
-model of the documented rules that every reply is checked against.
+peer that misbehaves on purpose and a model of the documented rules that
+every reply is checked against. The peer fragments its sends, sends records
+longer than the limit, invalid UTF-8 and binary data, ends its output, resets
+the connection, and stops reading. It also interrupts calls that are waiting.
 
-The rules the model holds the platform to:
+One campaign uses one transport, named by the fixture's second argument:
+
+* `tcp`: `Tcp.connect!`.
+* `tls`: `Tcp.connect_tls!` to a TLS peer with the test certificate. Sessions
+  also start with handshakes the trust options must reject.
+* `unix`: `UnixSocket.connect!`. This transport has no resets.
+
+All three share `src/socket.rs`, so the model is the same:
 
 * A read returns the peer's bytes in order. Nothing is lost, repeated or made up.
 * A zero timeout expires at once and does nothing.
@@ -20,21 +28,24 @@ The rules the model holds the platform to:
 * `chunks` and `lines` are those reads repeated, ending with the first error or
   at the end of input.
 * A write that succeeded reaches the peer in full. A write that failed reaches
-  it as a prefix, and nothing later sends more of it. A zero-timeout write
+  it as a prefix, before anything a later write sends. A zero-timeout write
   sends nothing.
+* A caught signal interrupts a waiting call, which consumes nothing. The event
+  stays pending, so the next call is interrupted at once, until acknowledged.
+  This is checked on Unix only, where the fixture reports its process id.
 * Dropping the connection closes it.
 
 Sessions come from a seeded generator that consults the model, so a read is
 only given a long timeout when the model can complete it. A failing session is
 shrunk to a shorter trace that still fails, and printed with its seed.
 
-Run it the way CI does, through `scripts/test.py` (helper `tcp-oracle`), or on
-its own against a built fixture. That is the way to run a long campaign, or to
-run under a wrapper such as valgrind:
+Run it the way CI does, through `scripts/test.py` (helper `stream-oracle`), or
+on its own against a built fixture. That is the way to run a long campaign, or
+to run under a wrapper such as valgrind:
 
-    python3 scripts/tcp_oracle.py --fixture ./tcp-oracle --sessions 2000 --seed 7
-    python3 scripts/tcp_oracle.py --fixture ./tcp-oracle --wrap "valgrind -q --error-exitcode=99"
-    python3 scripts/tcp_oracle.py --fixture ./tcp-oracle --replay failure.json
+    python3 scripts/stream_oracle.py --fixture ./stream-oracle --transport tls --sessions 2000 --seed 7
+    python3 scripts/stream_oracle.py --fixture ./stream-oracle --wrap "valgrind -q --error-exitcode=99"
+    python3 scripts/stream_oracle.py --fixture ./stream-oracle --replay failure.json
 
 In helper mode, `BASIC_CLI_ORACLE_SESSIONS` and `BASIC_CLI_ORACLE_SEED` (a
 number, or `random`) override the campaign size and first seed.
@@ -48,7 +59,10 @@ import queue
 import random
 import re
 import shlex
+import signal
 import socket
+import ssl
+import tempfile
 import struct
 import subprocess
 import sys
@@ -56,6 +70,10 @@ import threading
 import time
 from dataclasses import dataclass, field
 from typing import Callable, Iterator
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CERT = os.path.join(ROOT, "tests", "tls", "localhost-cert.pem")
+KEY = os.path.join(ROOT, "tests", "tls", "localhost-key.pem")
 
 CONTROL_PORT = 8095
 DEFAULT_SESSIONS = 40
@@ -78,6 +96,7 @@ VERBOSE = bool(os.environ.get("BASIC_CLI_ORACLE_VERBOSE"))
 # ---- Results ------------------------------------------------------------------
 
 TIMED_OUT = ("err", "TcpErr(TimedOut)")
+INTERRUPTED = ("err", "Interrupted")
 
 
 def parse_result(text: str) -> tuple[str, object]:
@@ -94,6 +113,12 @@ def parse_result(text: str) -> tuple[str, object]:
         bad_utf8 = re.fullmatch(r"BadUtf8\(\{.*\bindex: (\d+).*\}\)", inner)
         if bad_utf8:
             return ("err", f"BadUtf8@{bad_utf8[1]}")
+        tls = re.fullmatch(r"TlsErr\(\{.*\breason: (\w+).*\}\)", inner)
+        if tls:
+            return ("err", f"TlsErr@{tls[1]}")
+        # The connection types share one model; only the wrapper differs.
+        if inner.startswith("UnixSocketErr("):
+            inner = "TcpErr(" + inner[len("UnixSocketErr("):]
         return ("err", inner)
     return ("unparsed", text)
 
@@ -318,14 +343,27 @@ class Peer:
     thread drains whatever the client writes, unless paused.
     """
 
-    def __init__(self) -> None:
-        self.listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    def __init__(self, transport: str = "tcp") -> None:
+        self.transport = transport
+        self.directory: str | None = None
+        if transport == "unix":
+            self.directory = tempfile.mkdtemp(prefix="stream-oracle-")
+            self.path = os.path.join(self.directory, "peer.sock")
+            self.listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        else:
+            self.listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         # A small receive buffer, inherited by the accepted socket, so a peer
         # that stops reading fills up quickly.
-        self.listener.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 16 * 1024)
-        self.listener.bind(("127.0.0.1", 0))
+        try:
+            self.listener.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 16 * 1024)
+        except OSError:
+            pass
+        if transport == "unix":
+            self.listener.bind(self.path)
+        else:
+            self.listener.bind(("127.0.0.1", 0))
+            self.port = self.listener.getsockname()[1]
         self.listener.listen(4)
-        self.port = self.listener.getsockname()[1]
         self.sock: socket.socket | None = None
         self.outgoing: queue.Queue[tuple[str, bytes, list[int], float]] = queue.Queue()
         self.received = bytearray()
@@ -461,6 +499,165 @@ class Peer:
                     sock.close()
                 except OSError:
                     pass
+        if self.directory is not None:
+            try:
+                os.unlink(self.path)
+            except OSError:
+                pass
+            os.rmdir(self.directory)
+
+
+class TlsPeer(Peer):
+    """A TLS server end. One thread drives the session through memory BIOs:
+    Python's TLS objects must not be read and written from two threads.
+
+    Pausing stops reading the socket itself, so the client's writes back up
+    exactly as they do over plain TCP. Records already read are still
+    decrypted. Ending the output sends `close_notify` and then the TCP end;
+    the peer keeps reading after both.
+    """
+
+    def __init__(self) -> None:
+        super().__init__("tcp")
+        self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        self.context.load_cert_chain(CERT, KEY)
+        self.handshaken = threading.Event()
+
+    def serve_rejected_handshake(self) -> threading.Thread:
+        """Answer one handshake that the client is expected to abort."""
+        def serve() -> None:
+            self.listener.settimeout(10)
+            try:
+                raw, _ = self.listener.accept()
+            except OSError:
+                return
+            raw.settimeout(10)
+            try:
+                with self.context.wrap_socket(raw, server_side=True):
+                    pass
+            except (OSError, ssl.SSLError):
+                pass
+            finally:
+                raw.close()
+        thread = threading.Thread(target=serve, daemon=True)
+        thread.start()
+        return thread
+
+    def begin_accept(self) -> None:
+        """Accept and handshake in the background: the client's connect does
+        not return until the server has answered its handshake."""
+        def run() -> None:
+            self.listener.settimeout(15)
+            try:
+                self.sock, _ = self.listener.accept()
+            except OSError:
+                return
+            self.sock.setblocking(False)
+            self._pump()
+        thread = threading.Thread(target=run, daemon=True)
+        thread.start()
+        self.threads.append(thread)
+
+    def accept(self, timeout: float) -> bool:
+        return self.handshaken.wait(timeout)
+
+    def _pump(self) -> None:
+        assert self.sock is not None
+        incoming, outgoing = ssl.MemoryBIO(), ssl.MemoryBIO()
+        session = self.context.wrap_bio(incoming, outgoing, server_side=True)
+        unsent = bytearray()
+        pieces: list[bytes] = []
+        next_piece_at = 0.0
+        delay_s = 0.0
+        shutdown_after_flush = False
+        import select
+        while not self.stopped.is_set():
+            reading = not self.handshaken.is_set() or self.reading.is_set()
+            try:
+                select.select([self.sock] if reading else [], [self.sock] if unsent else [], [], 0.01)
+            except (OSError, ValueError):
+                return
+            if reading:
+                try:
+                    data = self.sock.recv(256 * 1024)
+                    if data:
+                        incoming.write(data)
+                    else:
+                        incoming.write_eof()
+                except BlockingIOError:
+                    pass
+                except OSError:
+                    self.saw_close.set()
+                    return
+            if not self.handshaken.is_set():
+                try:
+                    session.do_handshake()
+                    self.handshaken.set()
+                except ssl.SSLWantReadError:
+                    pass
+                except (ssl.SSLError, OSError):
+                    return
+            else:
+                # Decrypt whatever has been read, paused or not: pausing only
+                # stops reading the socket. A record left undecrypted would be
+                # discarded by the shutdown that ends our output.
+                while True:
+                    try:
+                        plain = session.read(256 * 1024)
+                    except ssl.SSLWantReadError:
+                        break
+                    except (ssl.SSLError, OSError):
+                        self.saw_close.set()
+                        break
+                    if not plain:
+                        self.saw_close.set()
+                        break
+                    with self.lock:
+                        self.received += plain
+                        self.last_received = time.monotonic()
+            if self.handshaken.is_set() and not pieces and not shutdown_after_flush:
+                try:
+                    kind, data, fragments, delay_ms = self.outgoing.get_nowait()
+                except queue.Empty:
+                    kind = None
+                if kind == "send":
+                    bounds = [0] + [cut for cut in fragments if 0 < cut < len(data)] + [len(data)]
+                    pieces = [data[a:b] for a, b in zip(bounds, bounds[1:])]
+                    delay_s = delay_ms / 1000
+                    next_piece_at = time.monotonic()
+                elif kind == "eof":
+                    try:
+                        session.unwrap()
+                    except (ssl.SSLWantReadError, ssl.SSLError):
+                        pass
+                    shutdown_after_flush = True
+                elif kind == "reset":
+                    linger = struct.pack("HH" if os.name == "nt" else "ii", 1, 0)
+                    self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, linger)
+                    self.sock.close()
+                    return
+            if pieces and time.monotonic() >= next_piece_at:
+                session.write(pieces.pop(0))
+                next_piece_at = time.monotonic() + delay_s
+            unsent += outgoing.read()
+            if unsent:
+                try:
+                    sent = self.sock.send(unsent)
+                    del unsent[:sent]
+                except BlockingIOError:
+                    pass
+                except OSError:
+                    return
+            if shutdown_after_flush and not unsent:
+                try:
+                    self.sock.shutdown(socket.SHUT_WR)
+                except OSError:
+                    pass
+                shutdown_after_flush = False
+
+
+def make_peer(transport: str) -> Peer:
+    return TlsPeer() if transport == "tls" else Peer(transport)
 
 
 def closed_port() -> int:
@@ -482,6 +679,16 @@ class Control:
         self.sock = sock
         self.sock.settimeout(120)
         self.reader = sock.makefile("rb")
+        # The fixture's first line: `hello <transport> <pid>`. A readiness
+        # probe closes without one.
+        try:
+            hello = self.reader.readline().decode().split()
+        except OSError as error:
+            raise FixtureGone(f"no hello: {error}") from error
+        if len(hello) != 3 or hello[0] != "hello":
+            raise FixtureGone(f"expected a hello, got {hello!r}")
+        self.transport = hello[1]
+        self.pid = int(hello[2])
 
     def call(self, command: str) -> tuple[list[str], float]:
         started = time.monotonic()
@@ -528,10 +735,17 @@ class Session:
     trace: list[dict] = field(default_factory=list)
     limit_hint: int = 8
 
-    def settle(self, complete: bool = False) -> str | None:
+    def settle(self, complete: bool = False, then: bytes = b"") -> str | None:
         """Wait until the client's bytes stop arriving, then check them.
+
         `complete` says the peer has seen the end of the client's output, so
-        everything has arrived and there is nothing to wait for."""
+        everything has arrived. `then` is what a write that just succeeded
+        sent. A failed write may arrive as any prefix of itself, and more of
+        it may follow later (from the OS's buffers, or a TLS session's, at the
+        next call), but all of it must come before the bytes of any later
+        write. So the prefix is only settled once a later write or the end
+        shows where it stops.
+        """
         if self.peer_gone or self.paused:
             return None
         if not complete:
@@ -541,6 +755,10 @@ class Session:
         if received[:len(self.expected)] != bytes(self.expected):
             return first_difference("the peer received", received, bytes(self.expected))
         extra = received[len(self.expected):]
+        if then:
+            if not extra.endswith(then):
+                return first_difference("after the last write, the peer received", extra[-len(then):], then)
+            extra = extra[:-len(then)]
         if self.failed_write is not None:
             byte, most = self.failed_write
             if len(extra) > most or extra.strip(bytes([byte])):
@@ -548,11 +766,15 @@ class Session:
                     f"after a failed write of {most} x {byte}, the peer received "
                     f"{abbreviate(extra)}, which is not a prefix of it"
                 )
-            self.expected += extra
-            self.failed_write = None
+            if complete or then:
+                self.expected += extra
+                self.failed_write = None
+            if then:
+                self.expected += then
             return None
         if extra:
             return f"the peer received {abbreviate(extra)} that no write sent (a deferred or duplicated write)"
+        self.expected += then
         return None
 
 
@@ -588,8 +810,6 @@ def run_step(session: Session, step: dict) -> str | None:
         session.peer_gone = True
         return None
     if kind == "pause":
-        # A failed write is checked before the peer stops reading, so its
-        # prefix is not confused with the writes made while paused.
         problem = session.settle() if session.failed_write is not None else None
         peer.reading.clear()
         session.paused = True
@@ -600,25 +820,9 @@ def run_step(session: Session, step: dict) -> str | None:
         session.paused = False
         return session.settle()
     if kind == "connect":
-        port = closed_port() if step.get("refused") else peer.port
-        (line,), _ = control.call(f"connect {port} {step['ms']}")
-        actual = parse_result(line)
-        if step.get("refused"):
-            if actual not in (("err", "TcpErr(ConnectionRefused)"), TIMED_OUT):
-                return f"connecting to a closed port returned {show(actual)}"
-            return None
-        if step["ms"] == 0:
-            if actual != TIMED_OUT:
-                return f"a zero connect timeout returned {show(actual)}"
-            if peer.has_waiting_client():
-                return "a connect with a zero timeout still reached the listener"
-            return None
-        if actual != ("ok", None):
-            return f"connect returned {show(actual)}"
-        if not peer.accept(10):
-            return "connect succeeded but the peer never accepted"
-        session.connected = True
-        return None
+        return connect(session, step)
+    if kind == "interrupt":
+        return interrupt(session, step["call"])
     if kind == "drop":
         # Check the client's output first: if the close resets the connection,
         # the OS may discard what the peer has not read yet.
@@ -638,19 +842,9 @@ def run_step(session: Session, step: dict) -> str | None:
         return session.settle(complete=True)
 
     ms = step["ms"]
-    if kind == "read_up_to":
-        lines, elapsed = control.call(f"read_up_to {ms} {step['count']}")
-        outcome = read_up_to(model, step["count"])
-        return check_single(model, outcome, ms, lines, elapsed)
-    if kind == "read_exactly":
-        lines, elapsed = control.call(f"read_exactly {ms} {step['count']}")
-        return check_single(model, read_exactly(model, step["count"]), ms, lines, elapsed)
-    if kind == "read_until":
-        lines, elapsed = control.call(f"read_until {ms} {step['limit']} {step['delimiter']}")
-        return check_single(model, read_until(model, step["delimiter"], step["limit"]), ms, lines, elapsed)
-    if kind == "read_line":
-        lines, elapsed = control.call(f"read_line {ms} {step['limit']}")
-        return check_single(model, read_line(model, step["limit"]), ms, lines, elapsed)
+    if kind in ("read_up_to", "read_exactly", "read_until", "read_line"):
+        lines, elapsed = control.call(command_for(step))
+        return check_single(model, outcome_for(model, step), ms, lines, elapsed)
     if kind == "chunks":
         lines, _ = control.call(f"chunks {ms}")
         if not lines or lines[-1] != "end":
@@ -664,21 +858,125 @@ def run_step(session: Session, step: dict) -> str | None:
         items = [parse_result(line) for line in lines[:-1]]
         return check_stream(model, items, ms, lambda m: read_line(m, step["limit"]), line_continues)
     if kind in ("write", "write_repeat"):
-        if session.failed_write is not None:
-            problem = session.settle()
-            if problem:
-                return problem
-        if kind == "write":
-            data = bytes.fromhex(step["data"])
-            lines, elapsed = control.call(f"write {ms} {bytes_csv(data)}")
-            byte, size = (data[0] if data else 0), len(data)
-        else:
-            byte, size = step["byte"], step["count"]
-            data = None
-            lines, elapsed = control.call(f"write_repeat {ms} {byte} {size}")
+        lines, elapsed = control.call(command_for(step))
         actual = parse_result(lines[0]) if len(lines) == 1 else ("unparsed", lines)
+        data, byte, size = written_by(step)
         return check_write(session, ms, actual, elapsed, data, byte, size)
     return f"unknown step {step!r}"
+
+
+def command_for(step: dict) -> str:
+    """The fixture command for a call on the data connection."""
+    kind, ms = step["kind"], step["ms"]
+    if kind == "read_up_to":
+        return f"read_up_to {ms} {step['count']}"
+    if kind == "read_exactly":
+        return f"read_exactly {ms} {step['count']}"
+    if kind == "read_until":
+        return f"read_until {ms} {step['limit']} {step['delimiter']}"
+    if kind == "read_line":
+        return f"read_line {ms} {step['limit']}"
+    if kind == "write":
+        return f"write {ms} {bytes_csv(bytes.fromhex(step['data']))}"
+    if kind == "write_repeat":
+        return f"write_repeat {ms} {step['byte']} {step['count']}"
+    raise ValueError(f"no command for {step!r}")
+
+
+def outcome_for(model: Model, step: dict) -> Outcome:
+    kind = step["kind"]
+    if kind == "read_up_to":
+        return read_up_to(model, step["count"])
+    if kind == "read_exactly":
+        return read_exactly(model, step["count"])
+    if kind == "read_until":
+        return read_until(model, step["delimiter"], step["limit"])
+    return read_line(model, step["limit"])
+
+
+def written_by(step: dict) -> tuple[bytes | None, int, int]:
+    """A write step's bytes (None for a repeat), first byte and size."""
+    if step["kind"] == "write":
+        data = bytes.fromhex(step["data"])
+        return data, (data[0] if data else 0), len(data)
+    return None, step["byte"], step["count"]
+
+
+def connect(session: Session, step: dict) -> str | None:
+    """Connect over the campaign's transport. `refused` targets nothing; a
+    zero timeout must not reach the listener; for TLS, `trust` and `host`
+    choose a handshake the trust options accept or must reject."""
+    peer, control, transport, ms = session.peer, session.control, session.control.transport, step["ms"]
+    expected_reason = None
+    rejected = None
+    if transport == "unix":
+        target = os.path.join(peer.directory or "", "missing.sock") if step.get("refused") else peer.path
+        command = f"connect_unix {target} {ms}"
+    else:
+        port = closed_port() if step.get("refused") else peer.port
+        if transport == "tls":
+            trust = step.get("trust", "pem")
+            host = step.get("host", "localhost")
+            command = f"connect_tls {host} {port} {ms} {CERT if trust == 'pem' else trust}"
+            if trust == "default":
+                expected_reason = "UnknownIssuer"
+            elif host != "localhost" and trust == "pem":
+                expected_reason = "NameMismatch"
+            if expected_reason and not step.get("refused") and ms:
+                rejected = peer.serve_rejected_handshake()  # type: ignore[attr-defined]
+            elif not step.get("refused") and ms:
+                peer.begin_accept()  # type: ignore[attr-defined]
+        else:
+            command = f"connect {port} {ms}"
+    (line,), _ = control.call(command)
+    actual = parse_result(line)
+    if rejected is not None:
+        rejected.join(10)
+    if step.get("refused"):
+        if actual not in (("err", "TcpErr(ConnectionRefused)"), ("err", "TcpErr(NotFound)"), TIMED_OUT):
+            return f"connecting to nothing returned {show(actual)}"
+        return None
+    if ms == 0:
+        if actual != TIMED_OUT:
+            return f"a zero connect timeout returned {show(actual)}"
+        if peer.has_waiting_client():
+            return "a connect with a zero timeout still reached the listener"
+        return None
+    if expected_reason:
+        if actual != ("err", f"TlsErr@{expected_reason}"):
+            return f"a handshake the trust must reject returned {show(actual)}, expected TlsErr {expected_reason}"
+        return None
+    if actual != ("ok", None):
+        return f"connect returned {show(actual)}"
+    if not peer.accept(10):
+        return "connect succeeded but the peer never accepted"
+    session.connected = True
+    return None
+
+
+def interrupt(session: Session, call: dict) -> str | None:
+    """Signal the fixture while `call` waits. The call and an immediate repeat
+    must both be interrupted, consuming nothing, and the event must then be
+    there to acknowledge."""
+    pid = session.control.pid
+    timer = threading.Timer(0.05, lambda: os.kill(pid, signal.SIGUSR1))
+    timer.start()
+    lines, elapsed = session.control.call("interruptible " + command_for(call))
+    timer.join()
+    if len(lines) != 3:
+        return f"expected two results and the caught events, got {lines!r}"
+    first, second, caught = parse_result(lines[0]), parse_result(lines[1]), lines[2]
+    if first != INTERRUPTED:
+        return f"a call waiting when the signal arrived returned {show(first)}, not Interrupted"
+    if second != INTERRUPTED:
+        return f"with the event still pending, the next call returned {show(second)}, not Interrupted"
+    if caught != "[User1]":
+        return f"acknowledging returned {caught}, expected [User1]"
+    if elapsed > LONG_MS * 0.8:
+        return f"the interrupted call took {elapsed:.0f} ms, close to its {LONG_MS} ms timeout"
+    if call["kind"] == "write_repeat":
+        session.failed_write = (call["byte"], call["count"])
+    return None
 
 
 def check_single(model: Model, outcome: Outcome, ms: int, lines: list[str], elapsed: float) -> str | None:
@@ -697,14 +995,18 @@ def check_write(
     if ms == 0:
         if actual != TIMED_OUT:
             return f"a zero-timeout write returned {show(actual)}"
-        session.failed_write = (byte, 0)
+        if session.failed_write is None:
+            session.failed_write = (byte, 0)
         return None
     if session.peer_gone or session.model.reset:
         if actual == ("ok", None) or (actual[0] == "err" and str(actual[1]).startswith("TcpErr(")):
             return None
         return f"a write after a reset returned {show(actual)}"
     if actual == ("ok", None):
-        session.expected += data if data is not None else bytes([byte]) * size
+        written = data if data is not None else bytes([byte]) * size
+        if session.failed_write is not None and not session.paused:
+            return session.settle(then=written)
+        session.expected += written
         if session.paused:
             session.paused_bytes += size
             return None
@@ -712,7 +1014,6 @@ def check_write(
             return f"a write of {size} bytes succeeded, but the peer received only {session.peer.received_len() - (len(session.expected) - size)} of them"
         with session.peer.lock:
             tail = bytes(session.peer.received[len(session.expected) - size:len(session.expected)])
-        written = data if data is not None else bytes([byte]) * size
         if tail != written:
             return first_difference("the peer received", tail, written)
         return None
@@ -772,15 +1073,20 @@ def read_timeout(rng: random.Random, completes: bool) -> int:
 
 def generate_step(rng: random.Random, session: Session) -> dict:
     model = session.model
+    transport = session.control.transport
     # Mostly the session's own limit, so the data generated around it meets
     # reads that use it.
     limit = session.limit_hint if rng.random() < 0.7 else rng.choice(LIMITS)
     can_send = not session.output_ended and not session.peer_gone
     choices: list[tuple[str, int]] = [("read", 45), ("stream", 8), ("write", 12)]
     if can_send:
-        choices += [("send", 30), ("eof", 4), ("reset", 1)]
+        choices += [("send", 30), ("eof", 4)]
+        if transport != "unix":
+            choices += [("reset", 1)]
     if not session.peer_gone:
         choices += [("pause_write", 3)]
+    if session.control.pid and not model.eof and not session.peer_gone:
+        choices += [("interrupt", 3)]
     choices += [("drop", 1)]
     kind = rng.choices([name for name, _ in choices], weights=[weight for _, weight in choices])[0]
 
@@ -790,6 +1096,16 @@ def generate_step(rng: random.Random, session: Session) -> dict:
                 "delay_ms": rng.choice([0, 0, 1, 3])}
     if kind in ("eof", "reset", "drop"):
         return {"kind": kind}
+    if kind == "interrupt":
+        # A call that must wait: more bytes than the peer has sent, or a
+        # write a paused peer cannot take.
+        if session.paused and session.failed_write is None:
+            last = session.trace[-1] if session.trace else {}
+            call = {"kind": "write_repeat", "byte": (last.get("byte", 0) % 255) + 1,
+                    "count": BLOCKING_WRITE, "ms": LONG_MS}
+        else:
+            call = {"kind": "read_exactly", "count": len(model.pending) + 1, "ms": LONG_MS}
+        return {"kind": "interrupt", "call": call}
     if kind == "read":
         op = rng.choice(["read_up_to", "read_exactly", "read_until", "read_line"])
         if op == "read_up_to":
@@ -832,14 +1148,22 @@ def generate_step(rng: random.Random, session: Session) -> dict:
     return {"kind": "pause"}
 
 
-def preamble(rng: random.Random) -> list[dict]:
+def preamble(rng: random.Random, transport: str) -> list[dict]:
     steps = []
     roll = rng.random()
     if roll < 0.08:
         steps.append({"kind": "connect", "refused": True, "ms": LONG_MS})
     elif roll < 0.16:
         steps.append({"kind": "connect", "ms": 0})
-    steps.append({"kind": "connect", "ms": LONG_MS})
+    elif transport == "tls" and roll < 0.24:
+        steps.append({"kind": "connect", "trust": "default", "ms": LONG_MS})
+    elif transport == "tls" and roll < 0.32:
+        steps.append({"kind": "connect", "host": "127.0.0.1", "ms": LONG_MS})
+    connect_step = {"kind": "connect", "ms": LONG_MS}
+    if transport == "tls" and rng.random() < 0.3:
+        # Accepting any certificate also accepts one for another name.
+        connect_step.update(trust="danger", host="127.0.0.1")
+    steps.append(connect_step)
     return steps
 
 
@@ -847,6 +1171,13 @@ def adjust(step: dict, session: Session) -> dict | None:
     """Make a recorded step valid in a replay whose state differs (shrinking)."""
     model = session.model
     kind = step["kind"]
+    if kind == "interrupt":
+        call = step["call"]
+        if model.eof or session.peer_gone or (call["kind"] == "write_repeat") != session.paused:
+            return None
+        if call["kind"] == "read_exactly":
+            return {"kind": "interrupt", "call": dict(call, count=len(model.pending) + 1)}
+        return step
     if kind in ("send", "eof", "reset") and (session.output_ended or session.peer_gone):
         return None
     if kind in ("pause", "resume") and session.peer_gone:
@@ -878,7 +1209,7 @@ class Failure:
 def run_session(control: Control, steps: Iterator[dict] | Callable[[Session], dict | None]) -> Failure | None:
     """Run one session. `steps` is a fixed trace, or a generator that is given
     the session and returns the next step (or None to stop)."""
-    peer = Peer()
+    peer = make_peer(control.transport)
     session = Session(control, peer)
     problem = None
     gone = False
@@ -920,9 +1251,9 @@ def run_session(control: Control, steps: Iterator[dict] | Callable[[Session], di
     return Failure(None, problem, session.trace, gone) if problem else None
 
 
-def generated(seed: int) -> Callable[[Session], dict | None]:
+def generated(seed: int, transport: str) -> Callable[[Session], dict | None]:
     rng = random.Random(seed)
-    opening = preamble(rng)
+    opening = preamble(rng, transport)
     count = rng.randint(4, MAX_STEPS)
     limit = rng.choice(LIMITS[:-1])
 
@@ -952,7 +1283,9 @@ def shrink(failure: Failure, attempt: Callable[[list[dict]], Failure | None]) ->
         start = 0
         while start < len(best.trace) and tries < SHRINK_ATTEMPTS:
             candidate = best.trace[:start] + best.trace[start + size:]
-            if not any(step["kind"] == "connect" and not step.get("refused") and step.get("ms") != 0 for step in candidate):
+            if not any(step["kind"] == "connect" and not step.get("refused") and step.get("ms") != 0
+                       and step.get("trust") != "default" and not (step.get("host") and step.get("trust", "pem") == "pem")
+                       for step in candidate):
                 start += size
                 continue
             tries += 1
@@ -967,9 +1300,9 @@ def shrink(failure: Failure, attempt: Callable[[list[dict]], Failure | None]) ->
 
 def report(failure: Failure, sessions_run: int) -> str:
     lines = [
-        f"tcp oracle: FAILED in session {sessions_run} (seed {failure.seed})",
+        f"stream oracle: FAILED in session {sessions_run} (seed {failure.seed})",
         f"problem: {failure.problem}",
-        "trace (replay with scripts/tcp_oracle.py --replay):",
+        "trace (replay with scripts/stream_oracle.py --replay):",
         json.dumps({"seed": failure.seed, "trace": failure.trace}),
     ]
     for number, step in enumerate(failure.trace):
@@ -1012,27 +1345,30 @@ class Campaign:
     def run(self, replay: list[dict] | None = None) -> tuple[bool, str]:
         if replay is not None:
             failure = self.attempt(lambda control: run_session(control, replay))
-            return (failure is None, report(failure, 1) if failure else "tcp oracle: replay passed")
+            return (failure is None, report(failure, 1) if failure else "stream oracle: replay passed")
         for number in range(self.sessions):
             seed = self.seed + number
-            failure = self.attempt(lambda control: run_session(control, generated(seed)))
+            failure = self.attempt(lambda control: run_session(control, generated(seed, control.transport)))
             if failure is None:
                 continue
             failure.seed = seed
-            print(f"tcp oracle: session {number + 1} (seed {seed}) failed: {failure.problem}; shrinking",
+            print(f"stream oracle: session {number + 1} (seed {seed}) failed: {failure.problem}; shrinking",
                   file=sys.stderr, flush=True)
             if failure.trace and (self.can_restart or not failure.fixture_gone):
                 shrunk = shrink(failure, lambda trace: self.attempt(lambda control: run_session(control, trace)))
                 shrunk.seed = seed
                 failure = shrunk
             return False, report(failure, number + 1)
-        return True, f"tcp oracle: {self.sessions} sessions passed (seeds {self.seed}..{self.seed + self.sessions - 1})"
+        transport = self.control.transport if self.control else "?"
+        signals = "with" if self.control and self.control.pid else "without"
+        return True, (f"stream oracle: {self.sessions} {transport} sessions passed "
+                      f"(seeds {self.seed}..{self.seed + self.sessions - 1}, {signals} signals)")
 
     def conclude(self, passed: bool, text: str) -> None:
         print(text, file=sys.stderr, flush=True)
         if not passed:
             # The fixture may be gone, so keep the report where it can be found.
-            path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "target", "tcp-oracle-failure.txt")
+            path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "target", "stream-oracle-failure.txt")
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(path, "w", encoding="utf-8") as file:
                 file.write(text + "\n")
@@ -1055,10 +1391,8 @@ def accept_fixture(listener: socket.socket) -> Control:
     """Accept the fixture, skipping readiness probes (which close at once)."""
     while True:
         sock, _ = listener.accept()
-        control = Control(sock)
         try:
-            control.call("say tcp oracle: connected")
-            return control
+            return Control(sock)
         except FixtureGone:
             sock.close()
 
@@ -1087,7 +1421,7 @@ def spawn(args: argparse.Namespace) -> int:
     processes: list[subprocess.Popen[bytes]] = []
 
     def start() -> Control:
-        command = shlex.split(args.wrap or "") + [args.fixture, str(port)]
+        command = shlex.split(args.wrap or "") + [args.fixture, str(port), args.transport]
         processes.append(subprocess.Popen(command))
         listener.settimeout(60)
         sock, _ = listener.accept()
@@ -1108,7 +1442,7 @@ def spawn(args: argparse.Namespace) -> int:
             process.kill()
             code = None
         if passed and code not in (0, None):
-            print(f"tcp oracle: the fixture exited with {code}", file=sys.stderr)
+            print(f"stream oracle: the fixture exited with {code}", file=sys.stderr)
             passed = False
     return 0 if passed else 1
 
@@ -1116,7 +1450,8 @@ def spawn(args: argparse.Namespace) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--port", type=int, default=CONTROL_PORT, help="control port in helper mode")
-    parser.add_argument("--fixture", help="a built tests/tcp-oracle.roc to start (standalone mode)")
+    parser.add_argument("--fixture", help="a built tests/stream-oracle.roc to start (standalone mode)")
+    parser.add_argument("--transport", choices=["tcp", "tls", "unix"], default="tcp", help="standalone mode only")
     parser.add_argument("--wrap", help="a command to run the fixture under, such as valgrind")
     parser.add_argument("--sessions", type=int)
     parser.add_argument("--seed", help="first seed, or `random`")

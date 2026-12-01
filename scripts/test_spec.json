@@ -1287,14 +1287,49 @@
       ]
     },
     {
-      "path": "tests/tcp-oracle.roc",
+      "path": "tests/stream-oracle.roc",
       "cases": [
         {
-          "name": "model-checked-sessions",
-          "helper": "tcp-oracle",
+          "name": "tcp-sessions",
+          "helper": "stream-oracle",
+          "args": ["8095", "tcp"],
           "live_handles": 0,
           "timeout": 120,
-          "stdout_contains": ["sessions passed (seeds "]
+          "stdout_contains": ["tcp sessions passed (seeds "]
+        },
+        {
+          "name": "tls-sessions",
+          "helper": "stream-oracle",
+          "args": ["8095", "tls"],
+          "live_handles": 0,
+          "timeout": 120,
+          "stdout_contains": ["tls sessions passed (seeds "]
+        },
+        {
+          "name": "unix-sessions",
+          "helper": "stream-oracle",
+          "args": ["8095", "unix"],
+          "live_handles": 0,
+          "timeout": 120,
+          "stdout_contains": ["unix sessions passed (seeds "],
+          "platforms": {
+            "windows": {
+              "enabled": false
+            }
+          }
+        }
+      ]
+    },
+    {
+      "path": "tests/http-oracle.roc",
+      "cases": [
+        {
+          "name": "scenarios",
+          "helper": "http-oracle",
+          "args": ["8096"],
+          "live_handles": 0,
+          "timeout": 180,
+          "stdout_contains": ["scenarios passed (seeds "]
         }
       ]
     },
