@@ -231,8 +231,9 @@ The operations can also be run independently:
 ./scripts/test.py --operation run --target x64musl --artifact-dir dist/example-binaries
 ```
 
-On Linux, run those native artifacts under Valgrind with the same cases and
-output assertions used by CI:
+On Linux, use Valgrind 3.28 or newer to run those native artifacts with the same
+cases and output assertions used by CI. Valgrind 3.28 fixed a Memcheck false
+positive on Roc tag union padding ([Valgrind bug 523434](https://bugs.kde.org/show_bug.cgi?id=523434)).
 
 ```sh
 ./scripts/test.py --operation run --target x64musl --artifact-dir dist/example-binaries --valgrind
