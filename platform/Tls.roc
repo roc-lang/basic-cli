@@ -1,5 +1,7 @@
-## Choose which server certificates a TLS client accepts, for [Tcp.connect_tls!]
-## and for HTTPS through [Http.send!] and [Http.send_streaming!].
+## Choose which server certificates a TLS client accepts, for
+## [`Tcp.connect_tls!`](../Tcp/#Tcp.connect_tls!) and for HTTPS through
+## [`Http.send!`](../Http/#Http.send!) and
+## [`Http.send_streaming!`](../Http/#Http.send_streaming!).
 ##
 ## See the [host runtime behavior](https://github.com/roc-lang/basic-cli#host-runtime-behavior)
 ## for where the default roots come from.
@@ -8,19 +10,20 @@ Tls :: [].{
 	## Which server certificates a client accepts.
 	##
 	## - `Default`: certificates that chain to the bundled WebPKI (Mozilla) roots.
-	##   The operating system's trust store is not consulted.
-	## - `AddPem(bytes)`: the bundled roots plus every `CERTIFICATE` in the PEM
-	##   bytes, such as a private certificate authority. Other PEM sections are
-	##   ignored. Bytes without any certificate are `BadPem`, before anything is
-	##   sent.
+	##   The operating system's trust store and `SSL_CERT_FILE` are not consulted.
+	## - `AddPem(bytes)`: the bundled roots plus every `CERTIFICATE` section in
+	##   the PEM bytes, such as a private certificate authority. Other PEM
+	##   sections are ignored. Malformed PEM, unusable certificates, or bytes
+	##   with no `CERTIFICATE` section fail with `BadPem` before any network
+	##   activity.
 	## - `DangerAcceptInvalidCerts`: any certificate, for any name, expired or
 	##   not. The connection is still encrypted and the server must still hold
 	##   the key of the certificate it presents, but anyone on the network path
-	##   can present their own. Only for development against a server with a
+	##   can present their own. Use only for development against a server with a
 	##   self-signed certificate.
 	Trust : [Default, AddPem(List(U8)), DangerAcceptInvalidCerts]
 
-	## TLS settings. `{}` selects the defaults.
+	## TLS settings. `{}` selects the defaults (`trust: Default`; see [Trust]).
 	##
 	## ```roc
 	## ca = Path.read_bytes!("ca.pem")?
@@ -55,20 +58,20 @@ Tls :: [].{
 
 	## A failed TLS handshake, carried as `TlsErr(err)`.
 	##
-	## - `host`: the server whose handshake failed. Over HTTP with redirects
+	## - `host`: the server whose handshake failed. Over HTTP with redirects,
 	##   this is the hop that failed, which may not be the first host.
-	## - `reason`: the cause, for matching.
+	## - `reason`: the cause, as a matchable [Reason].
 	## - `detail`: the TLS library's description, for diagnostics only. Its
 	##   wording may change between releases, so match on `reason` instead.
 	##
 	## ```roc
 	## match Tcp.connect_tls!(host, port, options) {
-	## 	Err(TlsErr({ reason: UnknownIssuer, .. })) => Stderr.line!("Pass the server's CA with --cacert")
-	## 	...
+	##     Err(TlsErr({ reason: UnknownIssuer, .. })) => Stderr.line!("Pass the server's CA with --cacert")?
+	##     ...
 	## }
 	## ```
 	##
-	## Trust roots that cannot be used are a separate error, `BadPem(message)`,
+	## Unusable `AddPem` trust roots are a separate error, `BadPem(message)`,
 	## reported before any network activity.
 	Err : { host : Str, reason : Reason, detail : Str }
 }
