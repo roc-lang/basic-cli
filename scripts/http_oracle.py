@@ -61,7 +61,7 @@ from stream_oracle import Control, FixtureGone, abbreviate, accept_fixture  # no
 
 CONTROL_PORT = 8096
 DEFAULT_SCENARIOS = 40
-USER_AGENT = "roc-basic-cli/0.26"
+USER_AGENT = "roc-basic-cli/0.28.1"
 REDIRECTS = (301, 302, 303, 307, 308)
 IDLE_MS = 1000
 OK_STALL_MS = 50
