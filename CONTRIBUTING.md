@@ -2,154 +2,63 @@
 
 Thanks for helping improve `basic-cli`.
 
-CI uses a pinned Roc nightly from [`roc-lang/nightlies`](https://github.com/roc-lang/nightlies).
-For local work, use the `nightly-tag` pinned in [the CI workflow](.github/workflows/ci.yml),
-matching the generated ABI. Download the archive for that tag and your operating
-system from [`roc-lang/nightlies` releases](https://github.com/roc-lang/nightlies/releases).
+CI uses a pinned Roc nightly from [`roc-lang/nightlies`](https://github.com/roc-lang/nightlies). For local work, match the `nightly-tag` pinned in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) so your compiler matches the committed host ABI. Download the archive for that tag and OS from [`roc-lang/nightlies` releases](https://github.com/roc-lang/nightlies/releases).
 
 ## Code of Conduct
 
-We are committed to providing a friendly, safe, and welcoming environment for all. See the [Code of Conduct](https://github.com/roc-lang/roc/blob/main/CODE_OF_CONDUCT.md) for details.
+We follow the Roc [Code of Conduct](https://github.com/roc-lang/roc/blob/main/CODE_OF_CONDUCT.md).
 
 ## Version Requirements
 
-Check the compiler available locally:
+Check your local compiler version:
 
 ```sh
 roc version
 ```
 
-To install the pinned nightly locally, extract the downloaded archive and add
-the directory containing the `roc` executable to your `PATH`.
+To install the pinned nightly locally, extract the downloaded archive and add the directory containing `roc` to your `PATH`.
 
 ## Nix Development Environment
 
-With Nix's `nix-command` and `flakes` features enabled, the flake provides the
-pinned Roc nightly, the Rust toolchain and cross-compilation standard
-libraries, Zig, Python, Valgrind (Linux only), and the documentation preview
-server on supported Linux and macOS systems. Enter it with:
+On supported Linux and macOS systems with Nix's `nix-command` and `flakes` features enabled, the flake provides the pinned Roc nightly, the Rust toolchain and cross-compilation standard libraries, Zig, Python, Valgrind (Linux only), and `simple-http-server` for previewing docs. Enter it with:
 
 ```sh
 nix develop
 ```
 
-To load the shell automatically, install [`direnv`](https://direnv.net/) and
-hook it into your shell. The checked-in `.envrc` uses direnv's `use flake`;
-install [`nix-direnv`](https://github.com/nix-community/nix-direnv) as well if
-your direnv version does not provide it. Then simply approve `.envrc` once:
+To load the shell automatically, install [`direnv`](https://direnv.net/) and hook it into your shell. The checked-in `.envrc` uses `use flake`; install [`nix-direnv`](https://github.com/nix-community/nix-direnv) as well if your `direnv` version does not include it, then approve `.envrc` once:
 
 ```sh
 direnv allow
 ```
 
-The lock file pins every flake input. The Roc nightly is pinned on top of that,
-by release tag in `flake.nix`, and must name the same nightly the workflows
-pin so the shell and CI cannot drift apart; see
-[Updating Roc Glue](#updating-roc-glue). The tags come from
-[`roc-overlay`](https://github.com/roc-lang/roc-overlay), which mirrors the
-official [`roc-lang/nightlies`](https://github.com/roc-lang/nightlies)
-binaries. After editing the tag, refresh that input so the new nightly is
-recorded:
+`flake.lock` pins every flake input. `flake.nix` pins the Roc nightly by release tag, and that tag must match the workflows so the devshell and CI stay aligned (see [Updating Roc Glue](#updating-roc-glue)). Tags come from [`roc-overlay`](https://github.com/roc-lang/roc-overlay), which mirrors [`roc-lang/nightlies`](https://github.com/roc-lang/nightlies). After changing the tag, refresh the input:
 
 ```sh
 nix flake update roc-overlay
 ```
 
-Bumping `channel` in `rust-toolchain.toml` similarly needs
+When bumping `channel` in `rust-toolchain.toml` to a version newer than the locked [`rust-overlay`](https://github.com/oxalica/rust-overlay) manifests, update `rust-overlay` too:
 
 ```sh
 nix flake update rust-overlay
 ```
 
-whenever the requested version is newer than the manifests in the locked
-[`rust-overlay`](https://github.com/oxalica/rust-overlay).
-
 ## Updating Roc Glue
 
-CI pins a specific nightly so the compiler and committed host ABI glue cannot
-drift independently. When updating the nightly pin in the workflows:
+CI pins a specific nightly so the compiler and committed host ABI glue stay in sync. When updating the nightly pin in the workflows:
 
-1. Update `flake.nix` to the same `rocpkgs` release tag, then run
-   `nix flake update roc-overlay`.
-2. Run `./ci/regenerate_glue.sh` to refresh `src/roc_platform_abi.rs`.
-3. Reconcile `src/lib.rs` if generated names or layouts changed.
-4. Run the Rust checks under [Verification](#verification) and `./scripts/test.py`.
+1. Update `flake.nix` to the same `rocpkgs` release tag and run `nix flake update roc-overlay`.
+2. Run `python3 scripts/check_roc_nightly.py` to confirm every workflow and `flake.nix` pin matches.
+3. Run `./ci/regenerate_glue.sh` to refresh `src/roc_platform_abi.rs`.
+4. Reconcile `src/lib.rs` and host modules if generated names or layouts changed.
+5. Run the Rust checks under [Verification](#verification) and `./scripts/test.py`.
 
 ## Verification
 
-### Windows host inputs
+### Rust host checks
 
-Build the host on Windows x64 with Python 3.11 or newer, the pinned Rust toolchain,
-Zig 0.17.0 on `PATH` (or selected with `ZIG`), and the Windows SDK/MSVC build tools used by Rust's MSVC
-target. Install Rust's notices and LLVM tools with
-`rustup component add rust-docs llvm-tools-preview`. The Rust target remains
-`x86_64-pc-windows-msvc`; `zig cc` builds ring and SQLite using that ABI and
-the SDK headers. A small adapter translates the target flags from Cargo's C
-build tooling; a separate LLVM/clang-cl installation is unnecessary. All Windows
-build steps use the same version-checked executable. The adapter is copied to a
-path derived from the compiler's path and SHA-256 and both adapter files' hashes,
-so changing these inputs invalidates Cargo's cached native builds.
-
-Run `python scripts/build.py --target x64win`, followed by
-`python -m unittest scripts/test_windows_runtime.py`. The build generates the
-startup archive and UCRT/Win32 import libraries, combines them into
-`windows_support.lib`, then collects the actual Cargo
-and Rust notices. `python scripts/windows_runtime.py --check` verifies the
-library and notice inventories before bundling. Release artifacts must transfer
-the entire `platform/targets/x64win/` directory, including `PROVENANCE.json` and
-`licenses/`. Empty target placeholders are permitted only by the explicit local
-test-bundle option.
-
-The runtime uses the UCRT supplied with Windows 10 and 11. Vendored Roc sources
-are checked against `native/windows/UPSTREAM.json`; update the recorded source
-revision, hashes and original license together when changing them. New native
-dependencies or license expressions need review before adding them to the
-producer's accepted set.
-
-### Third-party notices
-
-`THIRD_PARTY_LICENSES.md` ships in every bundle. Everything after its marker
-comment is generated, so do not edit that part by hand. Regenerate it after
-changing `Cargo.lock`, `rust-toolchain.toml` or a prebuilt input under
-`platform/targets/`:
-
-```sh
-python3 scripts/third_party_notices.py
-```
-
-The script runs `cargo metadata` for every Roc target and follows normal
-dependencies, which excludes build and dev dependencies. For each linked package
-it reproduces every license file in the package source, along with the copyright
-comments at the top of its source files. A license expression outside the
-reviewed set in `scripts/windows_runtime.py` stops it, as does a package with no
-license file. CI and the release workflow run it with `--check` and fail when
-the committed file is stale.
-
-Native runtime inputs are built by the independent Linker inputs workflow.
-`linker-inputs.lock.json` pins each release archive by URL and SHA-256. Normal
-host builds fetch the required target into a shared content-addressed cache,
-verify it, and restore the runtime alongside the freshly built Rust host.
-GitHub Actions caches the same archives. Published platform bundles contain all
-runtime inputs, provenance, and licenses needed by applications.
-
-To update runtime inputs, change the producer recipe, run its native matrix,
-and dispatch Linker inputs on the default branch. Download its published lock
-and run `python3 scripts/pin_linker_inputs.py /path/to/linker-inputs.lock.json`,
-then regenerate third-party notices and commit the lock and text metadata.
-Generated target objects and libraries must stay outside Git.
-
-The pinned Roc nightly emits static PIE on Linux. The Static runtime validation
-workflow checks randomized loading, development-backend callbacks, and native
-execution against the pinned runtime release. Linux Rust and C host
-code is built as PIC. The producer also validates startup with stored function
-pointers, thread-local data, and threads on both Linux architectures.
-
-For changes to the Nix release outputs, run `nix flake check`. This builds and
-runs an application against the pinned published platform inside the Nix sandbox;
-see [the Nix consumer documentation](nix/README.md).
-
-CI formats, lints, and unit-tests the Rust host on Linux, macOS, and Windows.
-Run the same commands before pushing host changes:
+CI formats, lints, and unit-tests the Rust host on Linux, macOS, and Windows. Run these before pushing host changes:
 
 ```sh
 cargo fmt --all -- --check
@@ -157,73 +66,30 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked --all-targets
 ```
 
-Clippy runs with warnings denied. `src/roc_platform_abi.rs` is generated, so
-any Clippy lint it needs relaxed is allowed on its `mod` declaration in
-`src/lib.rs` with a comment saying why, not by hand-editing the generated file
-or crate-wide.
+Clippy runs with warnings denied. Because `src/roc_platform_abi.rs` is generated, relax any Clippy lint it needs on its `mod` declaration in `src/lib.rs` with a comment explaining why, never by hand-editing the generated file or adding a crate-wide allow.
 
-Release-tooling regression tests run with:
+### End-to-end test suite
 
-```sh
-python3 -m unittest scripts/test_check_release_version.py scripts/test_check_release_branch.py scripts/test_check_version_bump.py scripts/test_update_nix_release.py scripts/test_check_roc_nightly.py scripts/test_windows_runtime.py
-```
-
-Stable releases must be dispatched from the default branch. To publish a branch
-candidate, dispatch the Release workflow on that branch with an `X.Y.Z-rcN`
-version. Branch candidates run the same build and bundle tests, publish a GitHub
-prerelease with its docs archive, and skip default-branch follow-up PRs and Pages
-publication. Commit the matching Cargo version on the candidate branch before
-dispatching so the release tag records the versioned sources.
-
-The release workflow bounds `roc bump` to 120 seconds and saves its output in
-`.release/bump-output.txt`. It currently warns on comparison errors and timeouts:
-`roc bump` cannot extract a public API that mentions a type the platform header
-does not expose, and in the 0.25.0 predecessor the `Sqlite` row decoders take
-the unexposed `Host.SqliteStmt`. Switch to `--mode require` once the
-predecessor is a release without such a type.
-
-Run the full local check before opening release or CI-facing changes:
+Run the full local suite before opening release or CI-facing changes:
 
 ```sh
 ./scripts/test.py
 ```
 
-Set `ROC` to test with a specific compiler without changing `PATH`:
+Set `ROC` to test with a specific compiler without editing `PATH`, or pass `--no-build` to reuse an already built host:
 
 ```sh
 ROC=/path/to/roc ./scripts/test.py
+./scripts/test.py --no-build
 ```
 
-The default command builds and bundles the native host, serves the bundle from
-localhost, then formats, checks, tests, builds, and runs every example. Process
-input, environment, fixtures, helper servers, exit codes, and separate stdout
-and stderr assertions work on Unix and Windows.
+The default command builds and bundles the native host, serves that bundle over localhost, and formats, checks, tests, builds, and runs every example. During validation and build operations, `scripts/test.py` temporarily rewrites example headers to the localhost bundle URL and restores them afterward. That lets checked-in examples stay pinned to the latest published release while local runs and PRs test the current checkout. Process input, environment, fixtures, helper servers, exit codes, and separate stdout/stderr assertions all work on Unix and Windows.
 
-The data in `scripts/test_spec.json` is the source of truth for the test matrix.
-Every example must have exactly one entry. Set its `enabled` flag to `false`
-to skip the app, or set a stage flag to `false` under `stages` or
-`platforms.windows` to skip only a broken stage without changing the runner.
-Add named objects to an app's `cases` array to run the same compiled binary
-with different arguments, stdin, environment, fixtures, helper servers,
-expected exit codes, or output assertions. `happy` is only a naming convention;
-an app can have any number of successful and failing cases.
+`scripts/test_spec.json` is the source of truth for the test matrix. Every `.roc` app under `examples/`, `tests/`, and `tests/resource-lifetimes/` must have one entry. Set `enabled` to `false` to skip an app, or set a stage flag to `false` under `stages` or `platforms.windows` to skip a single stage without editing the runner. Add named entries to an app's `cases` array to run one compiled binary with different arguments, stdin, environment, fixtures, helper servers, exit codes, or output checks (`happy` is just a naming convention).
 
-The runner normally uses the compiler cache. A temporary workaround disables it
-for `x64musl` and `x64mac` builds with `nightly-2026-10-12-2664a27`: after
-`roc check` and `roc test` warm the cache, the command stress helper can SIGSEGV
-before its first write. The same build passes with `--no-cache`
-([controlled reproduction](https://github.com/roc-lang/basic-cli/actions/runs/39512913704)).
-TODO: remove this workaround once a compiler update passes that cached
-check/test/build sequence on both targets. Other Unix targets and check/test
-stages retain caching; the existing Windows workaround is unchanged.
+The runner uses the compiler cache by default on Unix, except `roc check` on `platform/main.roc` (which always runs with `--no-cache` to catch dependency warnings and compile-time literal issues) and all Windows runs (which pass `--no-cache`). `scripts/test.py` also keeps a targeted `--no-cache` fallback for `x64musl` and `x64mac` builds when running `nightly-2026-10-12-2664a27`, where a cache warmed by `roc check` and `roc test` caused the command stress helper to SIGSEGV ([reproduction](https://github.com/roc-lang/basic-cli/actions/runs/39512913704)).
 
-CI separates source validation, cross-target compilation, and native execution.
-Every example is compiled for each target declared in `platform/main.roc`:
-`x64mac`, `arm64mac`, `x64win`, `x64musl`, and `arm64musl`. Target-specific
-binary artifacts are then downloaded and executed on matching native runners;
-this includes `arm64musl`, which runs on an arm64 Linux runner.
-
-The operations can also be run independently:
+CI splits source validation, cross-target compilation, and native execution across all five targets declared in `platform/main.roc` (`x64mac`, `arm64mac`, `x64win`, `x64musl`, `arm64musl`), then executes each target's binaries on a matching native runner (including arm64 Linux for `arm64musl`). You can run each stage independently:
 
 ```sh
 ./scripts/test.py --operation validate
@@ -231,19 +97,17 @@ The operations can also be run independently:
 ./scripts/test.py --operation run --target x64musl --artifact-dir dist/example-binaries
 ```
 
-On Linux, use Valgrind 3.28 or newer to run those native artifacts with the same
-cases and output assertions used by CI. Valgrind 3.28 fixed a Memcheck false
-positive on Roc tag union padding ([Valgrind bug 523434](https://bugs.kde.org/show_bug.cgi?id=523434)).
+On Linux, pass `--valgrind` with Valgrind 3.28 or newer to run native artifacts under Memcheck. Valgrind 3.28 fixed a false positive on Roc tag-union padding ([Valgrind bug 523434](https://bugs.kde.org/show_bug.cgi?id=523434)):
 
 ```sh
 ./scripts/test.py --operation run --target x64musl --artifact-dir dist/example-binaries --valgrind
 ```
 
-Native resource handles (file readers, sockets, listeners, child processes,
-SQLite connections and row streams) are checked on every OS by the suite itself. A run case with
-`"live_handles": 0` in `scripts/test_spec.json` sets `BASIC_CLI_LIVE_HANDLES`,
-which makes the host print how many handles are still open after `main!`
-returns, and requires the total to be zero:
+CI also runs focused checks for OS witness boundaries (`python3 scripts/test_system_api.py`), musl allocator syscall churn on Linux (`python3 scripts/test_musl_allocator.py`, requiring `strace`), and real systemd stop cleanup on Linux musl targets (`sudo python3 scripts/test_systemd_cleanup.py dist/example-binaries/<target>/signal-cleanup`).
+
+### Resource lifetime checks
+
+Every OS checks native resource handles (file readers and writers, sockets, listeners, child processes, HTTP responses, and SQLite connections and row streams) during the test suite. A run case with `"live_handles": 0` in `scripts/test_spec.json` sets `BASIC_CLI_LIVE_HANDLES`, causing the host to report open handles to stderr after `main!` returns and fail if the total is non-zero:
 
 ```text
 live handles: 0
@@ -252,68 +116,28 @@ live handles[FileReader]: 0
 ...
 ```
 
-The report goes to stderr, covers normal returns, errors and exit codes, and is
-not printed when the program crashes. Every example that opens a handle carries
-the assertion, as do the fixtures in `tests/resource-lifetimes/`, which verify
-port release, stream EOF, shared aliases, command reuse, and early returns. Add
-it to the cases of any new app that opens a handle. Rust tests in
-`src/resources.rs` verify exactly-once native finalization, and others verify
-child reaping.
+The report covers normal returns, errors, and exit codes (it is skipped on crashes). Every example that opens a handle carries this assertion, along with the fixtures in `tests/resource-lifetimes/` (covering port release, stream EOF, shared aliases, command reuse, and early returns). Add `"live_handles": 0` to any new app that opens a handle. Unit tests in `src/resources.rs` verify exactly-once native finalization, and command tests verify child reaping.
 
-The counters are the only check that sees a leaked handle. Handle boxes live in
-the host's own address ranges rather than on the heap (see `src/resources.rs`),
-so they are invisible to Valgrind, and the native value behind a leaked handle
-stays reachable from its slot instead of being reported as lost.
+These counters are the only check that catches a leaked handle. Handle boxes live in the host's typed address ranges instead of the general heap (see `src/resources.rs`), so Valgrind cannot see them, and the native value behind a leaked handle stays reachable from its slot instead of showing up as lost.
 
-Valgrind still checks everything else, but the static musl allocator is
-invisible to its heap accounting: a report of zero heap allocations alone does
-not prove cleanup. On x86_64 glibc Linux, run the additional ownership check
-used by CI:
+On statically linked musl binaries, the static allocator is also invisible to Valgrind's heap accounting, so zero reported allocations alone does not prove cleanup. On x86-64 glibc Linux, run the same diagnostic CI uses:
 
 ```sh
 ROC=/path/to/pinned/roc python3 scripts/test_resource_lifetimes.py
 ```
 
-It creates an isolated diagnostic platform under `target/`, uses glibc so
-Valgrind observes allocations, and runs the `tests/resource-lifetimes/` fixtures
-against a debug host. It rejects memory errors, definite/indirect leaks and a
-non-zero live-handle total, and tracks file descriptors. Runtime reactor
-descriptors and reachable service state can remain until process exit.
+This builds an isolated glibc diagnostic platform under `target/` and runs `tests/resource-lifetimes/` against a debug host under Valgrind. It rejects memory errors, definite or indirect leaks, and non-zero live-handle totals, and tracks file descriptors (process-owned reactor descriptors and reachable service state can stay open until exit).
 
 ### Correctness oracles
 
-Example cases check the outputs someone thought to write down. An oracle checks
-every result against a model of the documented rules, over sessions that a
-seeded generator builds to stress the unhappy paths. Each oracle is a Roc
-fixture that only obeys commands from a control connection, and a Python script
-that holds everything else: the misbehaving peer, the model and the generator.
+Example cases test expected outputs you write by hand. The correctness oracles test every result against a state model of the documented rules across seeded sessions that exercise failure paths. Each oracle pairs a thin Roc fixture obeying commands over a control socket with a Python script holding the misbehaving peer, model, and generator:
 
-- **Streams** (`tests/stream-oracle.roc`, `scripts/stream_oracle.py`).
-  - `Tcp.Connection` over plain TCP and over TLS, and `UnixSocket.Connection`;
-    all three share `src/socket.rs`.
-  - The peer fragments its sends and sends records around the limit, invalid
-    UTF-8 and large blobs. It ends its output, resets the connection, and
-    stops reading so that writes time out.
-  - Over TLS, sessions also start with handshakes the trust options must reject.
-- **HTTP** (`tests/http-oracle.roc`, `scripts/http_oracle.py`).
-  - Two servers on different ports, so that redirects can cross origins.
-  - They script redirect chains with every form of `Location` (missing,
-    duplicated and invalid included), the four body framings, a body shorter
-    than declared, stalls around the idle timeout and request deadline, and
-    connections closed without a response.
-  - The model follows `platform/Http.roc` hop by hop. It checks every request
-    the servers saw (method, body, forwarded and dropped headers), then the
-    final status, length, headers and body.
+- **Streams** (`tests/stream-oracle.roc`, `scripts/stream_oracle.py`): covers `Tcp.Connection` (plain TCP and TLS) and `UnixSocket.Connection`, which share `src/socket.rs`. The peer fragments sends, sends records around the line limit, sends invalid UTF-8 and large blobs, closes output, resets connections, and stalls reads to force write timeouts. TLS sessions also test handshakes that trust options must reject.
+- **HTTP** (`tests/http-oracle.roc`, `scripts/http_oracle.py`): runs two servers on separate ports so redirects can cross origins. It scripts redirect chains with every form of `Location` (including missing, duplicated, and invalid values), all body framings, truncated bodies, stalls around the idle timeout and request deadline, and connections closed without a response. The model follows `platform/Http.roc` hop by hop, checking every request the servers received (method, body, kept and stripped headers) plus final status, length, headers, and body.
 
-On Unix both fixtures catch SIGUSR1 and report their process id. The oracles
-then interrupt waiting calls and check that the call consumes nothing, and
-that the event stays pending until it is acknowledged.
+On Unix, both fixtures catch `SIGUSR1` and report their PID so the oracles can interrupt waiting calls and verify that reads consume nothing and events stay pending until acknowledged.
 
-A failure prints its seed and a replayable trace or scenario. The stream oracle
-also shrinks the trace first. The suite runs fixed campaigns (the
-`stream-oracle` and `http-oracle` helpers in `scripts/test_spec.json`), so CI
-runs them on every target and under Valgrind. To run a longer campaign or replay
-a failure, build a fixture and start its oracle yourself:
+Failures print a seed and replayable JSON trace or scenario (the stream oracle shrinks failing traces first). CI runs fixed campaigns via the `stream-oracle` and `http-oracle` helpers in `scripts/test_spec.json` on every target and under Valgrind. To run longer campaigns or replay a failure locally:
 
 ```sh
 roc build tests/stream-oracle.roc --output=target/stream-oracle
@@ -325,31 +149,61 @@ roc build tests/http-oracle.roc --output=target/http-oracle
 python3 scripts/http_oracle.py --fixture target/http-oracle --scenarios 1000 --seed random
 ```
 
-`BASIC_CLI_ORACLE_SESSIONS` and `BASIC_CLI_ORACLE_SEED` change the campaigns
-that `scripts/test.py` runs. `BASIC_CLI_ORACLE_VERBOSE=1` prints each stream
-step. Under `scripts/test.py` the fixture prints the failure report. The
-oracle also writes it to `target/stream-oracle-failure.txt` or
-`target/http-oracle-failure.txt`, in case the fixture crashed. The models have
-their own tests:
+Set `BASIC_CLI_ORACLE_SESSIONS` and `BASIC_CLI_ORACLE_SEED` to adjust the campaigns run by `scripts/test.py`, and `BASIC_CLI_ORACLE_VERBOSE=1` to print each stream step. Under `scripts/test.py`, failures print through the fixture and are also saved to `target/stream-oracle-failure.txt` or `target/http-oracle-failure.txt` in case the fixture crashes. Test the oracle models with:
 
 ```sh
 python3 -m unittest scripts/test_stream_oracle.py scripts/test_http_oracle.py
 ```
 
-When you change a documented rule, change the model and its tests with it.
-When you add a transport that shares `src/socket.rs`, give the stream fixture a
-way to connect over it and the oracle a peer for it.
+Update the model and its tests whenever you change a documented rule. When adding a transport backed by `src/socket.rs`, wire it into both the stream fixture and the oracle peer.
 
-For faster local iterations when the platform host is already built:
+### Native linker inputs and static runtime
+
+The `Linker inputs` workflow builds native runtime archives independently of the Rust host. `linker-inputs.lock.json` pins each target archive by URL, SHA-256, and size. Normal host builds fetch the required target archive into a shared content-addressed cache, verify it, and unpack the runtime beside the freshly built Rust host (GitHub Actions caches those archives). Published platform bundles include all runtime inputs, provenance, and licenses.
+
+To update runtime inputs: edit the producer recipe (`native/linker-inputs/recipe.json`), run its native matrix, and dispatch `Linker inputs` on the default branch. Download the published `linker-inputs.lock.json`, run `python3 scripts/pin_linker_inputs.py /path/to/linker-inputs.lock.json`, regenerate third-party notices, and commit the updated lock and metadata files. Keep generated target objects and libraries out of Git.
+
+The pinned Roc nightly emits static PIE executables on Linux. The `Static runtime validation` workflow checks randomized loading, development-backend callbacks, and native execution against the pinned runtime release. Linux Rust and C host code compiles as PIC, and the producer validates startup with stored function pointers, thread-local data, and threads on both Linux architectures.
+
+### Windows host inputs
+
+Building the host on Windows x64 requires Python 3.11 or newer, the pinned Rust toolchain, Zig 0.17.0 on `PATH` (or via `ZIG`), and the Windows SDK/MSVC build tools used by Rust's MSVC target. Install Rust's notices and LLVM tools with:
 
 ```sh
-./scripts/test.py --no-build
+rustup component add rust-docs llvm-tools-preview
 ```
 
-Build and validation operations bundle the current platform and temporarily
-rewrite example headers to use its localhost URL. Checked-in examples may
-therefore keep using the latest published release URL while local work and pull
-requests exercise the WIP platform.
+The Rust target is `x86_64-pc-windows-msvc`, and `zig cc` compiles `ring` and SQLite against that ABI and the Windows SDK headers using a small flag-translating adapter (no separate LLVM/`clang-cl` install is needed). Every Windows build step uses the same version-checked Zig executable. The adapter is snapshotted into a path keyed by the compiler path, compiler SHA-256, and adapter file hashes so changing any of them invalidates Cargo's native build cache.
+
+Run `python scripts/build.py --target x64win`, then `python -m unittest scripts/test_windows_runtime.py`. `scripts/build.py` compiles `host.lib`, restores the pinned `windows_support.lib` archive (startup code plus UCRT/Win32 import libraries built by `scripts/windows_runtime.py` in the `Linker inputs` workflow) from `linker-inputs.lock.json`, collects the actual Cargo and Rust notices, and validates the result. `python scripts/windows_runtime.py --check` verifies the library and notice inventories independently before bundling. Release artifacts must transfer the full `platform/targets/x64win/` directory, including `PROVENANCE.json` and `licenses/`. Empty target placeholders are allowed only when passing `--stub-missing-targets` for local test bundles.
+
+The Windows runtime links against the UCRT built into Windows 10 and 11. Vendored Roc sources are checked against `native/windows/UPSTREAM.json`; update the recorded commit, hashes, and original license together when changing them. New native dependencies or license expressions need review before adding them to the accepted set in `scripts/windows_runtime.py`.
+
+### Third-party notices
+
+`THIRD_PARTY_LICENSES.md` ships in every bundle. Everything below its marker comment is generated; do not edit that part by hand. Regenerate it after changing `Cargo.lock`, `rust-toolchain.toml`, or pinned native inputs:
+
+```sh
+python3 scripts/third_party_notices.py
+```
+
+The script runs `cargo metadata` for every Roc target, walks normal dependencies (excluding build and dev dependencies), and embeds every license file and top-of-file source copyright notice from each linked package. It fails on any license expression outside the reviewed set in `scripts/windows_runtime.py` or on any package missing a license file. CI and the release workflow run `--check` and fail if the committed file is stale.
+
+### Nix release checks
+
+After changing Nix release outputs, run `nix flake check`. This builds and runs an application against the pinned published platform inside the Nix sandbox; see [`nix/README.md`](nix/README.md).
+
+### Release tooling and workflow
+
+Run the release-tooling regression tests with:
+
+```sh
+python3 -m unittest scripts/test_check_release_version.py scripts/test_check_release_branch.py scripts/test_check_version_bump.py scripts/test_update_nix_release.py scripts/test_check_roc_nightly.py scripts/test_windows_runtime.py scripts/test_third_party_notices.py scripts/test_linker_inputs.py
+```
+
+Stable releases must be dispatched from the default branch. To publish a branch candidate, dispatch the `Release` workflow on that branch with an `X.Y.Z-rcN` version. Branch candidates run the same build and bundle tests, publish a GitHub prerelease with `docs.tar.gz`, and skip default-branch follow-up PRs and GitHub Pages publication. Commit the matching Cargo version on the candidate branch before dispatching so the release tag points to versioned sources.
+
+The `Release` workflow runs `scripts/check_version_bump.py` with a 120-second timeout on `roc bump` and saves its output in `.release/bump-output.txt`. It currently runs with `--mode warn` so comparison errors and timeouts warn without blocking publication. That mode was originally kept because `roc bump` cannot extract a public API mentioning an unexposed type, and `0.25.0`'s `Sqlite` row decoders took the unexposed `Host.SqliteStmt`; switch to `--mode require` once verified against post-0.25 predecessors.
 
 ## Rust Glue
 
@@ -360,125 +214,75 @@ The Rust host ABI is generated from `platform/main.roc` using Roc's `RustGlue.ro
 ./ci/regenerate_glue.sh --check
 ```
 
-Commit `src/roc_platform_abi.rs` with any platform API change and the matching Rust host updates.
+Commit `src/roc_platform_abi.rs` alongside any platform API change and the matching Rust host updates.
 
-The script defaults to a sibling `../roc` checkout. Override paths when needed:
+By default, the script looks for a sibling `../roc` checkout. Override paths when needed:
 
 ```sh
 ROC=../roc/zig-out/bin/roc ROC_SRC=../roc ./ci/regenerate_glue.sh
 ```
 
-Use `ci/regenerate_glue.sh --check` separately when reviewing platform ABI changes; CI intentionally treats the committed Rust glue as the host ABI source of truth.
-
-Do not edit generated glue by hand.
+Use `ci/regenerate_glue.sh --check` when reviewing platform ABI changes; CI treats the committed Rust glue as the host ABI source of truth. Do not edit generated glue by hand.
 
 ## API conventions
 
-New public API is reviewed against these rules. A proposal states its
-decisions and assumptions, not open questions.
+New public APIs are reviewed against these rules. A proposal states its decisions and assumptions, not open questions.
 
 ### Methods
 
-- An operation on a value is a method on that value's type, called with
-  receiver syntax: `reader.lines()`. Module-level functions are for
-  constructors and entry points (`Tcp.connect!`, `Duration.seconds(5)`) and
-  process-global things (`Stdin.line!()`).
-- Prefer the dispatched names: `to_str`, `to_inspect`, `is_eq`, operators, `map`.
+- An operation on a value is a method on that value's type, called with receiver syntax (`reader.lines()`). Module-level functions are for constructors, entry points (`Tcp.connect!`, `Duration.seconds(5)`), and process-global operations (`Stdin.line!()`).
+- Prefer dispatched names: `to_str`, `to_inspect`, `is_eq`, operators, and `map`.
 
 ### Options
 
-- One function per operation. Tuning goes in a trailing nominal options record
-  with defaulted fields (`{}` for all defaults); no `_with` twins, no options
-  argument where nothing needs tuning.
-- Positional arguments are the subject, the data and the amount requested. One
-  mandatory value is positional.
-- A setting that outlives one call (a timeout, a line limit) is held by the
-  handle and changed with a pure `with_…` method.
+- One function per operation. Put tuning parameters in a trailing nominal options record with defaulted fields (`{}` for all defaults); do not add `_with` twins or an options argument where nothing needs tuning.
+- Positional arguments are the subject, the data, and the requested amount. A single mandatory value is positional.
+- A setting that outlives one call (such as a timeout or line limit) lives on the handle and changes via a pure `with_…` method.
 
 ### Timeouts and limits
 
-- A timeout is a `Duration`; zero expires immediately. Mandatory: positional.
-  Optional: `timeout : [NoTimeout, After(Duration)] ?? NoTimeout`, or a finite
-  default where waiting forever is a bad one.
-- Builders take `timeout(Duration)`; uncalled means no deadline.
-- The wait to connect or accept is separate from the resulting connection's
-  I/O timeout.
-- Expiry is never a bare `TimedOut` beside a wrapper. Where the cause is
-  `IOErr` it is that variant, `TcpErr(TimedOut)`. Inside a module's nominal
-  error it is `IOErr(TimedOut)`; a whole-operation deadline may be its own
-  variant (`Cmd.Err.TimedOut(PartialOutput)`). Http follows
-  [#438](https://github.com/roc-lang/basic-cli/issues/438).
-- A byte limit is `max_bytes : U64`, or `[NoLimit, MaxBytes(U64)]` where
-  unlimited is legal; exceeding one is `ReadLimitExceeded(U64)`. Only network
-  reads have a default line limit.
+- Timeouts use `Duration`, and `Duration.zero` expires immediately. Mandatory timeouts are positional; optional ones use `timeout : [NoTimeout, After(Duration)] ?? NoTimeout`, or a finite default where waiting forever is unsafe.
+- Builders take `timeout(Duration)`; omitting it means no deadline.
+- The wait to connect or accept is separate from the resulting connection's I/O timeout.
+- Timeout expiry is never a bare `TimedOut` beside a wrapper. Where the cause is `IOErr`, use that variant (`TcpErr(TimedOut)`). Inside a module's nominal error, use `IOErr(TimedOut)`; a whole-operation deadline may be its own variant (`Cmd.Err.TimedOut(PartialOutput)`). HTTP follows [#438](https://github.com/roc-lang/basic-cli/issues/438).
+- Byte limits use `max_bytes : U64`, or `[NoLimit, MaxBytes(U64)]` when unlimited is valid; exceeding a limit returns `ReadLimitExceeded(U64)`. Only network reads have a default line limit.
 
 ### Cooperative stop requests and OS-specific effects
 
-- Cooperative cancellation is bare `Interrupted`, beside the module's normal
-  errors. It takes precedence over a simultaneously expired timeout. Pending
-  caught events remain sticky until `Signal.poll!()` acknowledges them.
-- Register before acquiring resources. Reads preserve unread bytes across
-  cancellation; writes can make partial progress. Return only after a worker
-  acknowledges cancellation, so it cannot write later. Cleanup operations
-  must remain available with a pending event.
-- Keep shared APIs portable. Obtain opaque OS evidence through `System.target!`
-  and require it explicitly for a Unix-only operation; do not add pure witness
-  factories, codecs, or environment-based target detection.
+- Cooperative cancellation returns bare `Interrupted` beside the module's normal errors and takes precedence over a simultaneously expired timeout. Pending caught events stay sticky until `Signal.poll!()` acknowledges them.
+- Register signal handlers before acquiring resources. Interrupted reads keep unread bytes; interrupted writes can make partial progress. Return only after any worker acknowledges cancellation so it cannot write later. Cleanup operations must remain available while an event is pending.
+- Keep shared APIs portable. Obtain opaque OS evidence from `System.target!` and require it explicitly for Unix-only operations; do not add pure witness factories, codecs, or environment-based target detection.
 
 ### End of input and streams
 
-- A single read ends with `Err(EndOfInput)`; a short fixed-size read is
-  `Err(UnexpectedEndOfInput)`; an empty `Ok` is real data. Lines exclude the
-  terminator and one trailing `\r`.
-- `BadUtf8` is always the builtin's
-  `BadUtf8({ problem : Str.Utf8Problem, index : U64 })`, produced by
-  `Str.from_utf8(bytes)?`, never re-wrapped.
-- `chunks`, `lines` and `rows` are pure, infallible and do no I/O. `chunks`
-  takes no argument on any source; the host picks the size, at most 64 KiB.
-- Items are `Try(value, err)`. A source error, including a timeout, is the last
-  item; the handle stays usable and a new stream may be started. An error about
-  one item (`BadUtf8`, `ReadLimitExceeded` on one network line, a row whose
-  values do not decode) is not terminal. One that would recur on every item (a
-  missing column) is a source error, reported once.
-- Examples name every per-item tag; none writes `Err(_) => {}` on a stream item.
-- No read-ahead in Roc: a stream over a source other calls also read (`Stdin`,
-  `File.Reader`, `Tcp.Connection`) buffers nothing a later direct read would
-  miss; batch in the host.
+- A single read ends with `Err(EndOfInput)`; a short fixed-size read returns `Err(UnexpectedEndOfInput)`; an empty `Ok` is real data. Lines strip the `\n` terminator and at most one preceding `\r`.
+- `BadUtf8` is always the builtin `BadUtf8({ problem : Str.Utf8Problem, index : U64 })` from `Str.from_utf8(bytes)?`, never re-wrapped.
+- `chunks`, `lines`, and `rows` are pure, infallible, and perform no I/O. `chunks` takes no argument on any source; the host chooses chunk sizes up to 64 KiB.
+- Stream items are `Try(value, err)`. A source error (including a timeout) is the final item; the handle stays usable and a new stream can be started. An error about one item (`BadUtf8`, `ReadLimitExceeded` on a single network line, or a row that fails to decode) is not terminal. An error that would recur on every item (such as a missing column) is a source error, reported once.
+- Examples name every per-item error tag; none writes `Err(_) => {}` on a stream item.
+- No read-ahead in Roc: a stream over a source that direct calls also read (`Stdin`, `File.Reader`, `Tcp.Connection`) buffers nothing a later direct read would miss. Batch in the host instead.
 
 ### Naming
 
-- `!` if and only if effectful. `_utf8` / `_bytes` only distinguish two
-  existing forms of one operation.
-- Builtin names keep their builtin meaning; unit constructors
-  (`Duration.seconds(5)`) omit `from_`.
-- No `..` in a result type: the compiler warns.
+- Use `!` if and only if effectful. Use `_utf8` and `_bytes` only to distinguish two existing forms of the same operation.
+- Keep builtin names' builtin meanings; unit constructors (`Duration.seconds(5)`) omit `from_`.
+- Omit `..` from result types (the compiler warns on it).
 
 ### Errors
 
-- The `err` of every public `Try` is a structural tag union; nominal types are
-  payloads only. Only typed values cross the host boundary.
-- A module's failures arrive under `<Module>Err(cause)`; the cause is `IOErr`
-  or the module's nominal error, in which an OS failure is `IOErr(IOErr)`. A
-  second wrapper needs a different payload and a stated reason:
-  `PathErr(IOErr, Path)` carries the path, `SourceErr(err)` a caller's stream
-  error.
-- Every nominal error type declares `is_eq : _` and `to_str`, and may declare
-  `to_inspect`.
-- Conditions callers match on sit bare beside the wrapper: `EndOfInput`,
-  `UnexpectedEndOfInput`, `BadUtf8`, `ReadLimitExceeded`, `Closed`, `NoRows`,
-  `BadExitStatus`.
+- The `err` of every public `Try` is a structural tag union; nominal types appear as payloads only. Only typed values cross the host boundary.
+- A module's failures arrive under `<Module>Err(cause)`, where `cause` is `IOErr` or the module's nominal error (in which an OS failure is `IOErr(IOErr)`). A second wrapper needs a different payload and a stated reason: `PathErr(IOErr, Path)` carries the path, and `SourceErr(err)` carries a caller's stream error.
+- Every nominal error type declares `is_eq : _` and `to_str`, and may declare `to_inspect`.
+- Conditions callers match on sit bare beside the wrapper: `EndOfInput`, `UnexpectedEndOfInput`, `BadUtf8`, `ReadLimitExceeded`, `Closed`, `NoRows`, `BadExitStatus`.
 
 ### Handles
 
-- Handles are cleaned up on last release; `close!` exists only where closing
-  can fail or its timing matters.
-- `Closed` is one bare tag, only on types with `close!`: no `DbClosed`. A
-  scoped function that closes for the caller (`File.with_writer!`) does not
-  return it.
+- Handles clean up on last release; add `close!` only when closing can fail or its timing matters.
+- `Closed` is one bare tag, used only on types with `close!` (no `DbClosed`). A scoped function that closes for the caller (`File.with_writer!`) does not return it.
 
 ### At a call site
 
-A module that follows the rules reads like this:
+A module following these rules reads like this:
 
 ```roc
 conn = Demo.connect!("example.org", { connect_timeout: Duration.seconds(1), io_timeout: Duration.seconds(5) })?
@@ -496,39 +300,27 @@ for! item in conn.lines() {
 
 ## Examples
 
-Every checked-in example should pass `roc check`, `roc test`, and `roc build`
-with the current nightly.
+Every checked-in example should pass `roc check`, `roc test`, and `roc build` with the pinned nightly.
 
-Examples are executable documentation for representative, realistic workflows;
-they are not intended to exhaustively exercise every public API function.
+Examples are runnable programs showing realistic workflows; they do not try to cover every public function. Include a top-level `main!` type annotation. When the full platform error row would clutter an example, map low-level errors into a small example-domain error or use `_` for the error type. Prefer postfix `?`, infix `?`, or `??` for effect results instead of discarding them.
 
-Examples should include a top-level `main!` annotation. When the full platform error row would distract from the example, map low-level errors into a small example-domain error or use `_` for the error type. Prefer postfix `?`, infix `?`, or `??` for effect results instead of ignoring them.
+HTTP examples use Roc's builtin `Json` parser and encoder directly through `Http.get!` and `Http.send_json!`.
 
-HTTP examples use Roc's builtin `Json` parser directly through `Http.get!`.
-
-Examples that are intentionally kept out of CI while an API or compiler blocker is tracked use the `.todoroc` extension and must include a TODO comment with a GitHub issue link. Rename them back to `.roc` only after they check and build with the current nightly.
+Examples intentionally kept out of CI while an API or compiler blocker is tracked use the `.todoroc` extension and must carry a TODO comment linking to a GitHub issue. Rename them back to `.roc` once they check and build with the current nightly.
 
 ## Documentation
 
-Generate platform docs from the platform entrypoint:
+Generate platform docs from `platform/main.roc` (the package applications consume):
 
 ```sh
 ROC_DOCS_URL_ROOT=/basic-cli/main roc docs --output=generated-docs platform/main.roc
 ```
 
-The documentation entrypoint is `platform/main.roc`, matching the package that
-applications consume.
-
-To preview generated docs locally:
+Preview generated docs locally:
 
 ```sh
 cd generated-docs
 simple-http-server --nocache --index
 ```
 
-The release workflow attaches `docs.tar.gz`, updates checked-in examples to the
-new bundle URL, and opens a follow-up PR for those source changes. It also
-reconstructs the versioned documentation site from release assets and deploys
-the validated docs immediately. The Pages workflow performs the same
-reconstruction and adds freshly generated `main` docs without committing
-generated documentation to the repository.
+The `Release` workflow attaches `docs.tar.gz`, reconstructs the versioned docs site from release assets, deploys it to GitHub Pages, and opens a follow-up PR updating `Cargo.toml`, `Cargo.lock`, checked-in examples, and `nix/release.json`. The `Deploy docs to Pages` workflow reconstructs released docs and adds freshly generated `main` docs without committing generated HTML to the repository.
