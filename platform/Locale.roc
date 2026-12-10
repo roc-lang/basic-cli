@@ -1,9 +1,9 @@
 import Host
 
-## A locale represented as a pragmatically validated BCP 47 language tag.
+## A BCP 47 language tag with syntax validation.
 ##
-## Locale spelling is preserved for display, while equality and hashing are
-## ASCII case-insensitive as required for language tags.
+## Original spelling is preserved for display and encoding, while equality and
+## hashing ignore ASCII case as specified by BCP 47.
 Locale :: { raw : Str }.{
 
 	## A reason a locale string could not be parsed.
@@ -18,8 +18,9 @@ Locale :: { raw : Str }.{
 
 	## Parse a dynamic string as a locale.
 	##
-	## This catches common language-tag mistakes without consulting the IANA
-	## registry or implementing every structural rule in BCP 47.
+	## Validates BCP 47 subtag syntax (1-8 ASCII letters or digits per subtag,
+	## a 2-8 letter language or `x`/`i` prefix, and no trailing singleton
+	## extension markers) without consulting the IANA registry.
 	parse : Str -> Try(Locale, ParseErr)
 	parse = |input|
 		match validate(input) {
@@ -30,7 +31,7 @@ Locale :: { raw : Str }.{
 	## Parse and validate a quoted locale literal.
 	##
 	## Roc calls this automatically when a quoted literal is expected to have
-	## type Locale.
+	## type `Locale`.
 	from_quote : Str -> Try(Locale, [BadQuotedBytes(Str)])
 	from_quote = |input|
 		match parse(input) {
@@ -84,13 +85,13 @@ Locale :: { raw : Str }.{
 	to_hash : Locale, Hasher -> Hasher
 	to_hash = |locale, hasher| Str.to_hash(locale.raw.with_ascii_lowercased(), hasher)
 
-	## Returns the most preferred locale for the system or application.
+	## Return the most preferred locale for the system or application.
 	##
-	## POSIX locale names are normalized by removing encoding and modifier
-	## suffixes and replacing underscores with hyphens. The special `C` and
-	## `POSIX` locales are not language tags and are ignored.
+	## POSIX locale names are normalized by stripping `.encoding` and `@modifier`
+	## suffixes and replacing underscores with hyphens. The `C` and `POSIX`
+	## locales are not language tags and are ignored.
 	##
-	## Returns `Err(NotAvailable)` if the locale cannot be determined.
+	## Returns `Err(NotAvailable)` if no valid locale can be determined.
 	get! : () => Try(Locale, [NotAvailable])
 	get! = ||
 		match Host.locale_get!() {
@@ -101,11 +102,11 @@ Locale :: { raw : Str }.{
 			Err(NotAvailable) => Err(NotAvailable)
 		}
 
-	## Returns the preferred locales for the system or application.
+	## Return the preferred locales for the system or application.
 	##
-	## Values are normalized and validated as described by `get!`. Invalid values
-	## are omitted, and duplicates are removed case-insensitively while preserving
-	## preference order.
+	## Values are normalized and validated as described by [`get!`](#Locale.get!).
+	## Invalid entries are omitted, and duplicates are removed case-insensitively
+	## while preserving preference order.
 	all! : () => List(Locale)
 	all! = || Host.locale_all!().map(|raw| Locale.{ raw })
 }

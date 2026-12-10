@@ -22,7 +22,7 @@ Monotonic :: { nanos : U64 }.{
 
 	## The time from an earlier reading to this one: `later.since(earlier)`.
 	##
-	## Gives [Duration.zero] when `earlier` is in fact the later reading.
+	## Returns [Duration.zero] when `earlier` is after `later`.
 	since : Monotonic, Monotonic -> Duration
 	since = |later, earlier| Duration.nanos(later.nanos.minus_saturated(earlier.nanos))
 

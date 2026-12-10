@@ -23,7 +23,7 @@ main! : List(OsStr) => Try({}, _)
 main! = |_| {
 	# Defaults and explicit overrides must reach the wire for both entry points.
 	plain = text(Http.send!(request("/redirect/inspect"), {})?)
-	check(plain.contains("user-agent: roc-basic-cli/0.26\n") and plain.contains("content-type: <absent>\n"), "bodyless GET defaults")?
+	check(plain.contains("user-agent: roc-basic-cli/0.28.1\n") and plain.contains("content-type: <absent>\n"), "bodyless GET defaults")?
 	post = text(Http.send!(request("/redirect/inspect").with_method(POST).with_body("payload".to_utf8()), {})?)
 	check(post.contains("content-type: text/plain\n"), "non-empty body default")?
 	custom = request("/redirect/inspect").add_header("uSeR-aGeNt", "my-cli").add_header("content-TYPE", "application/custom")

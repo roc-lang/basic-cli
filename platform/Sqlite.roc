@@ -6,15 +6,6 @@ import Resource
 
 ## Open SQLite databases, run statements, and decode rows.
 ##
-## A caught signal interrupts preparation, query execution and busy waits with
-## bare Interrupted. The pending signal is retained until acknowledged. A rows
-## stream reports the interruption once and ends; start a new query afterwards.
-## Completed statements can finish before cancellation is observed. Scripts do
-## not undo earlier statements unless run inside transaction!.
-##
-## busy_timeout setters update the platform busy budget. A busy_timeout query
-## reports zero, SQLite's value when a custom busy handler is installed.
-##
 ## A [Db] is one connection. A string literal is a [Query]: each `${…}` in it
 ## is a [Value] bound as a parameter, never pasted into the SQL text. A
 ## [Decoder] turns a result row into a Roc value.
@@ -30,8 +21,20 @@ import Resource
 ## todo = db.query_one!("SELECT id, task FROM todos WHERE id = ${Integer(id)}", decode_todo)?
 ## ```
 ##
-## Without the second import the same names are `Sqlite.Decoder.i64("id")` and
+## Without the second import, the same names are `Sqlite.Decoder.i64("id")` and
 ## `{ … }.Sqlite.Decoder`.
+##
+## A caught signal interrupts preparation, query execution, and busy waits with
+## `Err(Interrupted)`. The pending signal stays set until acknowledged. A
+## [Db.rows] stream reports the interruption once and ends; start a new query
+## afterward. Statements already finishing may complete before cancellation is
+## observed, and [`Db.execute_script!`](#Sqlite.Db.execute_script!) does not
+## undo earlier statements unless run inside
+## [`Db.transaction!`](#Sqlite.Db.transaction!).
+##
+## `PRAGMA busy_timeout = N` updates the connection's busy wait budget. Querying
+## `PRAGMA busy_timeout` reports `0`, SQLite's standard value when a custom busy
+## handler is installed.
 Sqlite :: [].{
 
 	## A value bound to a parameter or read from a column.
@@ -43,15 +46,15 @@ Sqlite :: [].{
 		Bytes(List(U8)),
 	]
 
-	## How to open a database; `{}` takes every default.
+	## How to open a database; `{}` uses every default.
 	##
-	## `mode` is `ReadWriteCreate` (create the file if it is missing),
-	## `ReadWrite` (the file must exist) or `ReadOnly` (the file must exist and
-	## every write fails with `Failed({ code: ReadOnly, .. })`).
+	## `mode` defaults to `ReadWriteCreate` (create the file if missing).
+	## `ReadWrite` requires the file to exist, and `ReadOnly` requires it to
+	## exist while rejecting writes with `Failed({ code: ReadOnly, .. })`.
 	##
-	## `busy_timeout` is how long a statement waits for another connection's
-	## lock before failing with `Failed({ code: Busy, .. })`. `Duration.zero`
-	## fails at once.
+	## `busy_timeout` defaults to 5 seconds (`Duration.seconds(5)`) and sets how
+	## long a statement waits for another connection's lock before failing with
+	## `Failed({ code: Busy, .. })`. `Duration.zero` fails immediately.
 	OpenOptions := {
 		mode : [ReadWriteCreate, ReadWrite, ReadOnly] ?? ReadWriteCreate,
 		busy_timeout : Duration ?? Duration.seconds(5),
@@ -59,9 +62,9 @@ Sqlite :: [].{
 
 	## Open a connection to the database file at `path`.
 	##
-	## Every call opens a new connection, also for a path that is already
-	## open. The path `":memory:"` opens a new, private in-memory database,
-	## like [open_in_memory!].
+	## Every call opens a new connection, even for a path that is already open.
+	## The path `":memory:"` opens a new, private in-memory database, like
+	## [`open_in_memory!`](#Sqlite.open_in_memory!).
 	##
 	## ```roc
 	## db = Sqlite.open!("app.db", {})?
@@ -82,13 +85,14 @@ Sqlite :: [].{
 
 	## A connection to one database.
 	##
-	## The connection is closed when the last reference to the `Db`, and to
-	## every unfinished [Db.rows] stream made from it, is released. [close!]
-	## closes it earlier and reports a failure to do so.
+	## The connection closes when the last reference to the `Db` and to every
+	## unfinished [Db.rows] stream made from it is released.
+	## [`Db.close!`](#Sqlite.Db.close!) closes it earlier and reports any close
+	## failure.
 	##
-	## The connection keeps the statements it has prepared, keyed by their SQL
-	## text, so running the same text again does not prepare it again. It keeps
-	## at most 32, dropping the least recently used.
+	## The connection caches up to 32 prepared statements keyed by their exact
+	## SQL text, evicting the least recently used entry so repeated statements
+	## skip re-preparation.
 	Db :: { host : Resource.SqliteDb }.{
 
 		# A tag union that crosses the host boundary is closed by design, so
@@ -96,7 +100,7 @@ Sqlite :: [].{
 		# gives callers an open union, which `?` can combine with other error
 		# types however the method is called.
 
-		## Render the connection without exposing its host handle.
+		## Render the connection as `Sqlite.Db(<opaque>)` for `Str.inspect`.
 		to_inspect : Db -> Str
 		to_inspect = |_| "Sqlite.Db(<opaque>)"
 
@@ -113,14 +117,14 @@ Sqlite :: [].{
 			}
 
 		## Run one statement that returns no rows, such as an `INSERT`,
-		## `UPDATE`, `DELETE` or `CREATE TABLE`.
+		## `UPDATE`, `DELETE`, or `CREATE TABLE`.
 		##
 		## A statement with result columns is rejected before it runs with
-		## `ReturnsRows`, even if it would return no row; so an
+		## `ReturnsRows`, even if it would return no row, so an
 		## `INSERT … RETURNING` inserts nothing. Text holding a second
 		## statement is rejected with `MultipleStatements`; use
-		## [execute_script!] for that. Text holding no statement at all, only
-		## white space or comments, does nothing.
+		## [`execute_script!`](#Sqlite.Db.execute_script!) for that. Text
+		## holding no statement (only whitespace or comments) does nothing.
 		##
 		## ```roc
 		## db.execute!("INSERT INTO todos (task) VALUES (${String(task)})")?
@@ -137,8 +141,8 @@ Sqlite :: [].{
 		## return are discarded.
 		##
 		## The statements are not wrapped in a transaction: those before a
-		## failing one have taken effect, unless the text itself has a `BEGIN`
-		## or the call is made inside [transaction!].
+		## failing one have taken effect unless the text itself has a `BEGIN`
+		## or the call runs inside [`transaction!`](#Sqlite.Db.transaction!).
 		##
 		## ```roc
 		## db.execute_script!(
@@ -241,11 +245,11 @@ Sqlite :: [].{
 		## statement, binds its parameters and resolves the decoder's columns.
 		## The stream ends after the last row.
 		##
-		## A `BadRow(err)` item concerns one row, whose values the decoder
-		## rejected, and the stream continues with the next row. A `SqliteErr`
-		## or `Closed` item is the last one. A column the decoder names that
-		## the query does not return is `Err(SqliteErr(ColumnNotFound(_)))`,
-		## the only item.
+		## A `BadRow(err)` item concerns one row whose values the decoder
+		## rejected, and the stream continues with the next row. A `SqliteErr`,
+		## `Closed`, or `Interrupted` item is the last one. A column the decoder
+		## names that the query does not return yields
+		## `Err(SqliteErr(ColumnNotFound(_)))` as its only item.
 		##
 		## ```roc
 		## for! item in db.rows("SELECT id, payload FROM events ORDER BY id", decode_event) {
@@ -309,11 +313,13 @@ Sqlite :: [].{
 				},
 			)
 
+		# TODO(roc-lang/roc#12263): change the callback type back to
+		# `(() => Try(a, [..errs]))` once the compiler accepts it.
 		## Run `body!` inside a transaction: `BEGIN`, the body, then `COMMIT`.
 		##
-		## If the body returns `Err`, the transaction is rolled back and that
-		## error is returned; a rollback that fails is ignored. If `COMMIT`
-		## fails, its error is returned and the transaction is rolled back.
+		## If `body!` returns `Err`, the transaction is rolled back and that
+		## error is returned; any rollback failure is ignored. If `COMMIT`
+		## fails, its error is returned and any open transaction is rolled back.
 		## SQLite has no nested transactions: calling this inside another
 		## transaction fails at `BEGIN` and leaves the outer one untouched.
 		##
@@ -325,8 +331,6 @@ Sqlite :: [].{
 		##     Ok({})
 		## })?
 		## ```
-		# TODO(roc-lang/roc#12263): change the callback type back to
-		# `(() => Try(a, [..errs]))` once the compiler accepts it.
 		transaction! : Db, (() => Try(a, [Interrupted, SqliteErr(Err), Closed, ..errs])) => Try(a, [Interrupted, SqliteErr(Err), Closed, ..errs])
 		transaction! = |db, body!| {
 			run_sql!(db, "BEGIN")?
@@ -399,11 +403,15 @@ Sqlite :: [].{
 	## expression a name with `AS`. Where two columns have the same name, the
 	## name selects the first.
 	Column := [Name(Str), Index(U64)].{
+
+		## Compare two column selectors, so results that contain one work with `==`.
 		is_eq : _
 
+		## Create a column selector by name from a string literal, such as `"id"`.
 		from_quote : Str -> Try(Column, [BadQuotedBytes(Str)])
 		from_quote = |name| Ok(Name(name))
 
+		## Create a zero-based column selector by position from a number literal, such as `0`.
 		from_numeral : Numeral -> Try(Column, [InvalidNumeral(Str)])
 		from_numeral = |numeral|
 			match U64.from_numeral(numeral) {
@@ -454,7 +462,7 @@ Sqlite :: [].{
 	## - `ColumnNotFound`: a decoder reads a column the query does not return.
 	## - `WrongParamCount`: the statement has `expected` parameters and the
 	##   [Query] carries `given` values.
-	## - `ReturnsRows`: a statement given to [Db.execute!] has result columns.
+	## - `ReturnsRows`: a statement given to [`Db.execute!`](#Sqlite.Db.execute!) has result columns.
 	## - `MultipleStatements`: the text holds more than one statement.
 	Err := [
 		Failed({ code : ErrCode, extended_code : I64, message : Str }),
@@ -463,6 +471,8 @@ Sqlite :: [].{
 		ReturnsRows,
 		MultipleStatements,
 	].{
+
+		## Compare two errors, so results that contain one work with `==`.
 		is_eq : _
 
 		## Describe the error for display.
@@ -575,13 +585,13 @@ Sqlite :: [].{
 			}
 		}
 
-		## Decode an integer column.
-		##
-		## For a narrower type, convert with [map_try]:
-		## `Decoder.i64("n").map_try(|n| n.to_u8_try().map_err(|OutOfRange| OutOfRange))`.
 		# TODO(roc-lang/roc#12264): shorten the example to
 		# `map_try(|n| n.to_u8_try())` once a builtin's one-tag error keeps its
 		# tag when it joins the decoder's other errors.
+		## Decode an integer column.
+		##
+		## For a narrower type, convert with [Decoder.map_try]:
+		## `Decoder.i64("n").map_try(|n| n.to_u8_try().map_err(|OutOfRange| OutOfRange))`.
 		i64 : Column -> Decoder(I64, [UnexpectedType({ column : Str, found : [Null, Integer, Real, String, Bytes] })])
 		i64 = |column|
 			leaf(

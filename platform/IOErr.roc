@@ -1,34 +1,20 @@
-## Represents an I/O error that can occur during platform operations.
+## An I/O error returned by platform operations.
 ##
-## **NotFound** - An entity was not found, often a file.
-##
-## **PermissionDenied** - The operation lacked the necessary privileges to complete.
-##
-## **BrokenPipe** - The operation failed because a pipe was closed.
-##
-## **AlreadyExists** - An entity already exists, often a file.
-##
-## **AddrInUse** - A socket address could not be bound because it is already in use.
-##
-## **AddrNotAvailable** - The requested socket address does not exist or is not local.
-##
-## **ConnectionRefused** - The remote host refused the connection.
-##
-## **ConnectionReset** - The remote host reset the connection.
-##
-## **Interrupted** - This operation was interrupted. Interrupted operations can typically be retried.
-##
-## **IsADirectory** - A filesystem operation expected a non-directory path.
-##
-## **NotADirectory** - A filesystem operation expected a directory path.
-##
-## **Unsupported** - This operation is unsupported on this platform. This means that the operation can never succeed.
-##
-## **OutOfMemory** - An operation could not be completed, because it failed to allocate enough memory.
-##
-## **TimedOut** - The operation did not complete within its timeout.
-##
-## **Other** - A custom error that does not fall under any other I/O error kind.
+## - `AddrInUse` - A socket address is already bound.
+## - `AddrNotAvailable` - The requested socket address does not exist or is not local.
+## - `AlreadyExists` - An entity already exists, typically a file or directory.
+## - `BrokenPipe` - The write failed because the receiving end of a pipe or socket closed.
+## - `ConnectionRefused` - The remote host refused the connection.
+## - `ConnectionReset` - The remote host reset the connection.
+## - `Interrupted` - The OS call was interrupted and can typically be retried.
+## - `IsADirectory` - A filesystem operation expected a non-directory path.
+## - `NotFound` - The target entity was not found, typically a file or directory.
+## - `NotADirectory` - A filesystem operation expected a directory path.
+## - `Other(Str)` - An error that does not match another variant, carrying the host error message.
+## - `OutOfMemory` - Memory allocation failed during the operation.
+## - `PermissionDenied` - The process lacked privileges to complete the operation.
+## - `TimedOut` - The operation did not finish before its deadline.
+## - `Unsupported` - The operation is not supported on this platform.
 IOErr := [
 	AddrInUse,
 	AddrNotAvailable,
@@ -47,10 +33,11 @@ IOErr := [
 	Unsupported,
 ].{
 
-	## Compare two I/O errors, so results that contain one work with `==`.
+	## Compare two I/O errors for equality (`==` and `!=`).
 	is_eq : _
 
-	## Convert an I/O error to a concise human-readable message.
+	## Format an I/O error as a short lowercase message, returning the inner
+	## message unchanged for `Other`.
 	to_str : IOErr -> Str
 	to_str = |err|
 		match err {

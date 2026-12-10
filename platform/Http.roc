@@ -9,47 +9,68 @@ import http.Header
 import http.Request
 import http.Response
 
-## Send requests using the shared
+## Send HTTP and HTTPS requests using the shared
 ## [`roc-lang/http`](https://github.com/roc-lang/http) `Request` and `Response`
-## types. This module supplies effects and small JSON/UTF-8 conveniences while
-## leaving pure request and response construction to that package.
+## types. This module provides the effectful send operations and JSON/UTF-8
+## helpers; build and inspect `Request` and `Response` values with that package.
 ##
-## [Http.send!] and the functions built on it hold the whole response body in
-## memory. [Http.send_streaming!] returns as soon as the status and headers
-## have arrived and hands the body over as a `Stream` of chunks, for a
-## download larger than memory or one whose progress is shown.
+## [`Http.send!`](#Http.send!) and the helpers built on it buffer the entire
+## response body in memory. [`Http.send_streaming!`](#Http.send_streaming!)
+## returns once the status and headers arrive and exposes the body as a `Stream`
+## of chunks, for responses larger than memory or when reporting progress.
 ##
-## Requests default to `User-Agent: roc-basic-cli/0.26`. An explicit
-## `User-Agent` is preserved, regardless of the header name's casing.
-## A non-empty body defaults to `Content-Type: text/plain`; an empty body
-## adds no content type. Explicit content types are always preserved.
+## Requests default to `User-Agent: roc-basic-cli/0.28.1`. An explicit
+## `User-Agent` is kept regardless of header-name casing. A non-empty body
+## defaults to `Content-Type: text/plain`; an empty body adds no content type.
+## Explicit `Content-Type` headers are always kept.
 ##
-## See the [host runtime behavior](https://github.com/roc-lang/basic-cli#host-runtime-behavior)
-## for HTTP protocol, TLS trust, and timeout details.
+## Requests use HTTP/1 only, and request bodies are sent in full (not
+## streamed). HTTPS validates server certificates using [Tls.Trust] defaults
+## (bundled WebPKI roots, ignoring the OS trust store and `SSL_CERT_FILE`).
 Http :: [].{
 
-	## Failures while sending a request, reading its body or following redirects.
+	## Failures while sending a request, reading its body, or following redirects.
 	##
-	## `TlsErr(err)` is a failed TLS handshake with the host in `err.host`, which
-	## may be a redirect hop. `BadPem(message)` is unusable `AddPem` trust roots,
-	## reported before any network activity.
+	## - `Timeout`: the request deadline or streaming `idle_timeout` expired.
+	## - `BadBody`: the response body stream failed or ended prematurely.
+	## - `Other(bytes)`: another transport or protocol error message (UTF-8).
+	## - `RedirectLimitExceeded(max)`: more than `max` redirects were received.
+	## - `InvalidRedirectUrl(err)`: a redirect `Location` could not be parsed.
+	## - `AmbiguousRedirectLocation`: a redirect response sent multiple `Location` headers.
+	## - `InsecureRedirect`: a redirect attempted to downgrade from HTTPS to HTTP.
+	## - `TlsErr(err)`: a failed TLS handshake with the host in `err.host`, which
+	##   may be a redirect hop.
+	## - `BadPem(message)`: unusable `AddPem` trust roots, reported before any
+	##   network activity.
 	TransportErr : [Timeout, NetworkError, BadBody, Other(List(U8)), RedirectLimitExceeded(U64), InvalidRedirectUrl(Url.ParseErr), AmbiguousRedirectLocation, InsecureRedirect, TlsErr(Tls.Err), BadPem(Str)]
 
-	## Redirects are opt-in; `{}` returns the first response unchanged.
-	## A positive maximum follows 301/302/303/307/308, using one request
-	## deadline across every hop and the final body. Cross-origin requests
-	## discard credentials; HTTPS-to-HTTP redirects are rejected.
+	## Options for [`Http.send!`](#Http.send!) and the buffered request helpers.
+	## `{}` selects the defaults.
 	##
-	## `tls` chooses which server certificates HTTPS accepts, on the first
-	## request and on every redirect hop; `{}` keeps the bundled roots. A
-	## cross-origin redirect is checked with the same trust.
+	## Redirects are opt-in: `max_redirects` defaults to `0` and returns the first
+	## response unchanged. A positive limit follows `301`, `302`, `303`, `307`,
+	## and `308` responses that carry a single `Location` header (a redirect
+	## without `Location` is returned as-is). `301` and `302` rewrite `POST` to
+	## `GET` with an empty body; `303` rewrites any non-`HEAD` method to `GET`
+	## with an empty body; `307` and `308` preserve method and body. One request
+	## deadline covers every hop and the final body. Cross-origin hops strip
+	## `Authorization`, `Cookie`, and `Proxy-Authorization`, and HTTPS-to-HTTP
+	## downgrades are rejected with `InsecureRedirect`.
+	##
+	## `tls` chooses which server certificates HTTPS accepts on the first request
+	## and on every redirect hop, including cross-origin hops; `{}` uses the
+	## bundled WebPKI roots.
 	SendOptions := { max_redirects : U64 ?? 0, tls : Tls.Options ?? {} }
 
-	## Validate and send an HTTP request.
+	## Validate and send an HTTP request, buffering the full response body in memory.
 	##
-	## The request URI must be an absolute HTTP or HTTPS URL accepted by Url.
-	## Invalid URLs return InvalidUrl before any host effect occurs. Fragments
-	## are removed because they are client-side identifiers and are not sent.
+	## The request URI must be an absolute HTTP or HTTPS URL accepted by [Url].
+	## Invalid URLs fail with `InvalidUrl` before any network activity. Fragments
+	## are stripped because they are client-side identifiers and are not sent.
+	##
+	## Any HTTP status code (including 4xx and 5xx) returns `Ok`. The `Request`
+	## timeout bounds the whole exchange, body included; `NoTimeout` (the default)
+	## and `TimeoutMilliseconds(0)` both mean no deadline.
 	##
 	## ```roc
 	## request = Request.from_method(GET).with_uri("https://www.roc-lang.org")
@@ -73,10 +94,11 @@ Http :: [].{
 		Ok(Response.from_status(response.status).with_headers(response.headers).with_body(body))
 	}
 
-	## Encode a value as JSON and set it as the request body.
+	## Encode a value as JSON, add `Content-Type: application/json`, and set it as
+	## the request body.
 	##
-	## This uses Roc's builtin JSON encoder, so the value's type determines the
-	## encoder through static dispatch.
+	## Uses Roc's builtin JSON encoder, so the value's type selects the encoder
+	## through static dispatch.
 	with_json_body : Request, _ -> Try(Request, [JsonErr(_)])
 	with_json_body = |request, value| {
 		body = Json.to_str_try(value) ? JsonErr
@@ -96,10 +118,11 @@ Http :: [].{
 		send!(json_request, options)
 	}
 
-	## Perform an HTTP GET and decode the response body as a UTF-8 `Str`.
+	## Send an HTTP `GET` request and decode the response body as a UTF-8 `Str`.
 	##
-	## The argument is a validated Url. Quoted literals work through
-	## Url.from_quote; dynamic strings should be passed through Url.parse.
+	## The argument is a validated [Url]. Quoted literals work through
+	## [Url.from_quote]; parse dynamic strings with [Url.parse]. Any HTTP status
+	## code is accepted; invalid UTF-8 fails with `BadBody`.
 	##
 	## ```roc
 	## hello_str = Http.get_utf8!("http://localhost:8000", {})?
@@ -114,8 +137,9 @@ Http :: [].{
 
 	## Decode a response body as JSON.
 	##
-	## This uses Roc's builtin JSON parser, so the expected result type
-	## determines the parser through static dispatch.
+	## Uses Roc's builtin JSON parser, so the expected result type selects the
+	## parser through static dispatch. Returns `BadBody` if the body is not valid
+	## UTF-8 and `JsonErr` if JSON parsing fails.
 	decode_json_response : Response -> Try(_, [BadBody(Str), JsonErr(_)])
 	decode_json_response = |response| {
 		body = Str.from_utf8(Response.body(response)) ? |_| BadBody("decode_json_response: response body was not valid UTF-8")
@@ -124,10 +148,11 @@ Http :: [].{
 		Ok(decoded)
 	}
 
-	## Perform an HTTP GET and decode the response body as JSON.
+	## Send an HTTP `GET` request and decode the response body as JSON.
 	##
-	## The argument is a validated Url. JSON parser failures are returned as
-	## JsonErr(_).
+	## The argument is a validated [Url]. Any HTTP status code is accepted;
+	## invalid UTF-8 fails with `BadBody` and JSON parse failures return
+	## `JsonErr(_)`.
 	##
 	## ```roc
 	## payload : Try({ foo : Str }, _)
@@ -140,33 +165,35 @@ Http :: [].{
 		decode_json_response(response)
 	}
 
-	## Options for [Http.send_streaming!]. `{}` selects the defaults.
+	## Options for [`Http.send_streaming!`](#Http.send_streaming!). `{}` selects
+	## the defaults.
 	##
-	## `idle_timeout` bounds each single wait: for the status and headers, and
-	## then for each part of the body. A server that is silent for that long
-	## has stalled, however much it has already sent. It defaults to 30
-	## seconds; `After(Duration.zero)` expires at once, before anything is
-	## sent, and `NoTimeout` waits for as long as the server takes.
+	## `idle_timeout` bounds each single wait: first for the status and headers,
+	## then for each part of the body. A server that goes silent for that long
+	## times out even if it has already sent data. It defaults to 30 seconds;
+	## `After(Duration.zero)` expires at once before anything is sent, and
+	## `NoTimeout` waits as long as the server takes.
 	##
-	## The timeout of the `Request` keeps its meaning: it is the deadline for
-	## the whole exchange, body included, and `NoTimeout` (its default) and
-	## `TimeoutMilliseconds(0)` both mean no deadline. For a large download
-	## leave the request at `NoTimeout` and rely on `idle_timeout`.
+	## The `Request` timeout keeps its meaning: it is the deadline for the whole
+	## exchange, body included. `NoTimeout` (its default) and
+	## `TimeoutMilliseconds(0)` both mean no deadline. For a large download, leave
+	## the request at `NoTimeout` and rely on `idle_timeout`.
 	##
-	## `max_redirects` has the same meaning as the `max_redirects` field of [SendOptions].
-	## `tls` has the same meaning as in [SendOptions].
-	## A caught pending signal returns bare `Interrupted` from a wait. Body
-	## reads preserve their cursor and collected bytes after interruption;
-	## acknowledge the signal before reading again. The deadline keeps running.
+	## `max_redirects` and `tls` have the same meaning as in [SendOptions].
+	##
+	## A caught pending signal returns bare `Interrupted` from a wait. Body reads
+	## preserve their cursor and collected bytes after interruption; acknowledge
+	## the signal with `Signal.poll!()` before reading again. The request deadline
+	## keeps running.
 	StreamingOptions := { idle_timeout : [NoTimeout, After(Duration)] ?? After(Duration.seconds(30)), max_redirects : U64 ?? 0, tls : Tls.Options ?? {} }
 
-	## Validate and send an HTTP request, returning once the status and
-	## headers have arrived. The body is read afterwards, through the
-	## [StreamingResponse].
+	## Validate and send an HTTP request, returning once the status and headers
+	## arrive. Read the body afterwards through the [StreamingResponse].
 	##
-	## The request is validated, built and sent exactly as [Http.send!] does
-	## it. Any status is `Ok`, so check it before reading the body. Either
-	## timeout expiring is `Err(HttpErr(Timeout))`.
+	## The request is validated, built, and sent the same way as
+	## [`Http.send!`](#Http.send!). Any HTTP status code returns `Ok`, so check
+	## `status()` before reading the body. Either timeout expiring returns
+	## `Err(HttpErr(Timeout))`.
 	##
 	## ```roc
 	## request = Request.from_method(GET).with_uri(url.to_str())
@@ -188,16 +215,17 @@ Http :: [].{
 		send_redirected!(canonical_request, canonical, options, options.max_redirects, deadline)
 	}
 
-	## The status and headers of a response, and its body still to be read.
+	## The status and headers of a response whose body has not yet been read.
 	##
 	## The body arrives over the response's own connection as it is read.
-	## [StreamingResponse.chunks] and [read_to_end!] read from one shared
-	## cursor, as do copies of the response, so each byte of the body is
-	## returned once.
+	## [StreamingResponse.chunks] and [`read_to_end!`](#Http.StreamingResponse.read_to_end!)
+	## share one cursor across the response and its copies, so each byte of the
+	## body is returned once.
 	##
-	## The connection is closed when the body ends, when a failure other than
-	## an idle timeout ends it, or when the last reference to the response and
-	## its streams is released; a body that is not wanted need not be read.
+	## The connection closes when the body ends, when a terminal failure ends it
+	## (such as `BadBody` or the request deadline expiring), or when the last
+	## reference to the response and its streams is released. An unwanted body
+	## does not need to be read.
 	StreamingResponse :: {
 		status : U16,
 		headers : List(Header.Header),
@@ -205,7 +233,7 @@ Http :: [].{
 		host : Resource.HttpResponse,
 	}.{
 
-		## Render the status and headers without exposing the host handle.
+		## Render the status, headers, and content length for inspection.
 		to_inspect : StreamingResponse -> Str
 		to_inspect = |response|
 			"Http.StreamingResponse({ status: ${response.status.to_str()}, headers: ${Str.inspect(response.headers)}, content_length: ${Str.inspect(response.content_length)} })"
@@ -219,24 +247,25 @@ Http :: [].{
 		headers : StreamingResponse -> List(Header.Header)
 		headers = |response| response.headers
 
-		## The length of the whole body in bytes, from the `Content-Length`
-		## header. `Unknown` when the server did not send one, as with a
-		## chunked body. For the response to a `HEAD` request this is the
-		## length the header declares, although no body follows.
+		## The declared length of the body in bytes from `Content-Length`, or
+		## `Unknown` when absent, conflicting, or sent with a `Transfer-Encoding`
+		## (such as chunked transfer). For a `HEAD` response this still reports the
+		## declared length even though no body follows.
 		content_length : StreamingResponse -> [Known(U64), Unknown]
 		content_length = |response| response.content_length
 
 		## Lazily read the body as non-empty chunks of at most 64 KiB. Chunk
-		## boundaries are chosen by the host and carry no meaning.
+		## boundaries are arbitrary and carry no meaning.
 		##
 		## Building the stream reads nothing; each item is one read from the
-		## shared cursor. The stream ends at the end of the body, and a
-		## failure is the last item.
+		## shared cursor. The stream ends at the end of the body, and any `Err`
+		## item is the last item.
 		##
-		## After an idle timeout, `Err(HttpErr(Timeout))` with the response's
-		## deadline not yet reached, the response stays usable and a new
-		## `chunks()` continues where the last one stopped. Any other failure
-		## is final: a new stream yields it again.
+		## After an idle timeout (`Err(HttpErr(Timeout))` before the request
+		## deadline) or `Err(Interrupted)` (once acknowledged with `Signal.poll!()`),
+		## the response stays usable and a new `chunks()` stream continues where
+		## the last one stopped. Any other failure is final: a new stream yields
+		## it again.
 		##
 		## ```roc
 		## response = Http.send_streaming!(request, { idle_timeout: After(Duration.seconds(5)) })?
@@ -271,18 +300,16 @@ Http :: [].{
 					},
 			)
 
-		## Read the rest of the body: everything [StreamingResponse.chunks]
-		## and earlier reads have not returned. At the end of the body that is
-		## `Ok([])`.
+		## Read the rest of the body: everything [StreamingResponse.chunks] and
+		## earlier reads have not returned. At the end of the body, returns `Ok([])`.
 		##
-		## With `MaxBytes(max)` this fails with `ReadLimitExceeded(max)` as
-		## soon as more than `max` unread bytes have arrived, without waiting
-		## for the rest. `NoLimit` holds the whole remainder in memory.
+		## `MaxBytes(max)` fails with `ReadLimitExceeded(max)` as soon as more than
+		## `max` unread bytes arrive, without waiting for the rest. `NoLimit` holds
+		## the entire remainder in memory.
 		##
-		## A failed call consumes nothing it could keep: after
-		## `ReadLimitExceeded` or an idle timeout the bytes that had arrived
-		## are still unread, so [StreamingResponse.chunks] or another call
-		## continues from the same place.
+		## After `ReadLimitExceeded`, an idle timeout, or `Interrupted`, the bytes
+		## that have arrived stay unread, so [StreamingResponse.chunks] or another
+		## `read_to_end!` call continues from the same place.
 		##
 		## ```roc
 		## body = response.read_to_end!(MaxBytes(1_048_576))?
@@ -459,7 +486,7 @@ request_with_defaults = |request| {
 	with_agent = if headers.any(|header| header.name.with_ascii_lowercased() == "user-agent") {
 		headers
 	} else {
-		headers.append({ name: "User-Agent", value: "roc-basic-cli/0.26" })
+		headers.append({ name: "User-Agent", value: "roc-basic-cli/0.28.1" })
 	}
 	resolved = if !Request.body(request).is_empty() and !headers.any(|header| header.name.with_ascii_lowercased() == "content-type") {
 		with_agent.append({ name: "Content-Type", value: "text/plain" })
@@ -471,7 +498,7 @@ request_with_defaults = |request| {
 
 expect {
 	request = request_with_defaults(Request.from_method(GET))
-	request.headers() == [{ name: "User-Agent", value: "roc-basic-cli/0.26" }]
+	request.headers() == [{ name: "User-Agent", value: "roc-basic-cli/0.28.1" }]
 }
 expect {
 	request = request_with_defaults(Request.from_method(POST).with_body([1]))

@@ -9,8 +9,8 @@ import Tls
 ## These records map directly to the generated Rust glue types.
 InternalHttp :: [].{
 
-	## Errors raised by the host while sending a request, before a real HTTP
-	## response is available.
+	## Transport errors returned by the host while sending a request or reading
+	## its body.
 	TransportErr : [Interrupted, Timeout, NetworkError, BadBody, Other(List(U8)), TlsErr(Tls.Err), BadPem(Str)]
 
 	# Generated Rust glue uses tuple headers at the host ABI boundary.

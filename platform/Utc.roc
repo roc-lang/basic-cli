@@ -13,16 +13,15 @@ nanos_per_milli = 1_000_000
 ## [Utc.since]. To measure how long something took, prefer [Monotonic], which
 ## is unaffected by changes to the wall clock.
 ##
-## This platform supplies clock effects and signed epoch conversions. Use a
-## package such as [roc-time](https://github.com/lukewilliamboswell/roc-time)
-## for timestamp parsing, calendar operations and richer formatting. Its
-## [supported profiles](https://lukewilliamboswell.github.io/roc-time/profiles.html#profiles)
-## describe the accepted formats and precision; roc-time 0.3 uses microseconds,
-## while `Utc` stores nanoseconds. Convert units explicitly at that boundary.
-## [Utc.to_iso_8601] is a convenience display at whole-second precision.
-## Use [Utc.to_nanos_since_epoch] and [Utc.from_nanos_since_epoch] for exact
-## timestamp storage. Parsing and richer formatting are outside this module's
-## scope rather than planned additions to the native host.
+## This module provides system clock reads, signed epoch conversions, and
+## whole-second ISO 8601 formatting via [Utc.to_iso_8601]. Use
+## [Utc.to_nanos_since_epoch] and [Utc.from_nanos_since_epoch] for exact
+## timestamp storage. For timestamp parsing, calendar operations, or custom
+## formatting, use a package such as
+## [roc-time](https://github.com/lukewilliamboswell/roc-time) (see its
+## [supported profiles](https://lukewilliamboswell.github.io/roc-time/profiles.html#profiles);
+## roc-time 0.3 uses microseconds while `Utc` stores nanoseconds, so convert
+## units explicitly at that boundary).
 ##
 ## Every result is clamped to what its type holds, so nothing here crashes on
 ## overflow: a `Utc` to the [I128] range, a [Duration] to zero and its maximum.
@@ -30,8 +29,7 @@ Utc :: { nanos : I128 }.{
 
 	## Read the current time from the system clock.
 	##
-	## A clock set before 1970 gives a negative instant rather than an error or
-	## the epoch.
+	## A system clock set before 1970 produces a negative instant.
 	now! : () => Utc
 	now! = ||
 		match Host.utc_now!() {
@@ -62,9 +60,9 @@ Utc :: { nanos : I128 }.{
 
 	## The time from an earlier instant to this one: `later.since(earlier)`.
 	##
-	## The arguments are directional. When `earlier` is in fact the later
-	## instant the result is [Duration.zero], and a span too long for a
-	## [Duration] is clamped to the longest one.
+	## The arguments are directional: returns [Duration.zero] when `earlier` is
+	## after `later`, and clamps spans longer than a [Duration] can hold to
+	## `Duration.nanos(U64.highest)`.
 	##
 	## ```roc
 	## stale = Utc.now!().since(path.time_modified!()?) > Duration.minutes(5)
@@ -82,13 +80,13 @@ Utc :: { nanos : I128 }.{
 	## Format this instant as an ISO 8601 UTC string with second precision,
 	## flooring any partial second: `2026-10-13T09:30:00Z`.
 	##
-	## The stored nanoseconds are unchanged, but this string omits them; use
-	## [to_nanos_since_epoch] when the full precision must round-trip. There
-	## is no corresponding parser here; use a time package for text interchange.
+	## Sub-second nanoseconds are omitted from the output; use
+	## [to_nanos_since_epoch] for lossless round-tripping.
 	##
-	## Instants before 1970 are formatted too, in the proleptic Gregorian
-	## calendar. Years outside 0000 to 9999 use the expanded form with a sign,
-	## such as `-0001-12-31T23:59:59Z`.
+	## Instants before 1970 use the proleptic Gregorian calendar with
+	## astronomical year numbering. Years outside `0000` to `9999` use the
+	## signed expanded form, such as `-0001-12-31T23:59:59Z` or
+	## `+10000-01-01T00:00:00Z`.
 	to_iso_8601 : Utc -> Str
 	to_iso_8601 = |utc| {
 		millis = to_millis_since_epoch(utc)

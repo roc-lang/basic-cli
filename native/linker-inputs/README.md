@@ -1,38 +1,28 @@
 # Linker inputs
 
-The Linker inputs workflow builds runtime archives independently of the Rust
-host. Run it manually on the default branch to publish a content-addressed
-prerelease. The attached `linker-inputs.lock.json` pins each target archive by
-URL, SHA-256, and size. Platform builds will consume that lock after migration.
+The `Linker inputs` workflow builds native runtime archives independently of the Rust host. Dispatch it manually on the default branch to publish a content-addressed prerelease with an attached `linker-inputs.lock.json` that pins each target archive by URL, SHA-256, and size. Platform builds (`scripts/build.py`) consume the committed [`linker-inputs.lock.json`](../../linker-inputs.lock.json) to download, verify, and unpack those runtime archives alongside the freshly built Rust host.
 
-The producer pins musl 1.2.6's source archive and Zig 0.17.0's libunwind source
-tree. Linux libraries are PIC and use baseline CPUs. The recorded musl change
-allows an absent dynamic section in `rcrt1.o`, supporting fixed-address static
-executables as well as static PIE. Native producer checks exercise both forms,
-including stored function pointers, thread-local data, and threads.
+## What the producer builds
 
-Windows uses the existing source-verified startup and import-library producer.
-Its native check exercises initializer tables, TLS, security cookies, and
-MSVC type-info support. Source hashes and original licenses accompany each
-archive. Rust host libraries are built by the platform consumer workflows.
+[`recipe.json`](recipe.json) pins musl `1.2.6` and Zig `0.17.0`'s bundled LLVM libunwind source tree:
 
-For local production, use Python 3.12, Zig 0.17.0, and GNU make. Linux native
-checks also use the platform GNU linker and readelf. For example,
+- **Linux (`x64musl`, `arm64musl`):** compiles `rcrt1.o`, `libc.a`, and `libunwind.a` as PIC for baseline CPUs (`-mcpu=baseline`). A small patch to musl's `ldso/dlstart.c` treats an absent dynamic section in `rcrt1.o` as empty, supporting both static PIE and fixed-address static executables. Native checks test both executable forms with stored function pointers, thread-local storage, and threads.
+- **Windows (`x64win`):** builds `windows_support.lib` using `scripts/windows_runtime.py`'s source-verified startup and UCRT/Win32 import-library producer. Its native check tests initializer tables, TLS, security cookies, and MSVC type-info support.
+
+Each archive includes source hashes (`LINKER_INPUTS.json`) and original license texts. The Rust host static libraries (`libhost.a`, `host.lib`) are built separately by the platform consumer workflows.
+
+## Building locally
+
+Local builds require Python 3.12, Zig 0.17.0, and GNU `make` (Linux native checks also require GNU `ld` and `readelf`):
 
 ```sh
 python3 scripts/linker_inputs.py build --target x64musl --directory dist/linker-inputs
 ```
 
-Publication requires each target to have passed validation on its native OS and
-architecture. The workflow publishes only after all three producers succeed.
+Publication requires all three targets (`x64musl`, `arm64musl`, `x64win`) to pass validation on their native OS and architecture.
 
 ## Fixed-address compatibility removal
 
-0.28.1 moves the Roc pin past roc-lang/roc#12949. Static runtime validation now
-uses that official nightly for static PIE, development-backend callbacks, and
-native execution. The pinned linker inputs still include the fixed-address
-startup compatibility patch; it is harmless for PIE and does not need rebuilding
-for this source compatibility patch release.
+`0.28.1` moved the Roc nightly pin past `roc-lang/roc#12949`, so `Static runtime validation` now tests static PIE loading, development-backend callbacks, and native execution against the official nightly. The currently pinned linker inputs still carry the `rcrt1.o` fixed-address compatibility patch; it is harmless for PIE and was left intact for the `0.28.1` patch release.
 
-At the next linker-input update, remove the fixed-address startup patch and its
-producer checks, then publish and pin new inputs using unpatched `rcrt1.o`.
+At the next linker-input refresh, remove the fixed-address startup patch and `-no-pie` producer check from `scripts/linker_inputs.py`, then publish and pin new inputs built from unpatched `rcrt1.o`.

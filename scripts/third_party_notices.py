@@ -190,8 +190,9 @@ def render(packages: list[dict], components: list[dict], rust: str, licenses_dir
     out += [
         "## Prebuilt native inputs",
         "",
-        "These Linux musl inputs are committed as binaries. Their hashes are checked",
-        "against `licenses/native-inputs.json`, which records where each one came from.",
+        "These Linux musl inputs are fetched from the archives pinned in",
+        "`linker-inputs.lock.json`. Their hashes are checked against",
+        "`licenses/native-inputs.json`, which records where each one came from.",
         "",
         "| File | Component | SHA-256 |",
         "| --- | --- | --- |",

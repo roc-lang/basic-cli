@@ -13,11 +13,11 @@ path_type_from_host = |path_type|
 		Other => IsOther
 	}
 
-## Construct and operate on byte-preserving paths. Native Unix
-## bytes and Windows UTF-16 units are preserved across host effects; use
-## `display` only when a lossy human-readable representation is appropriate.
+## Construct and operate on byte-preserving paths. Native Unix bytes and
+## Windows UTF-16 units survive operating-system calls unchanged; use [display]
+## only when a lossy human-readable string is acceptable.
 ##
-## Quoted literals create UTF-8 paths, and `join` appends one path component:
+## Quoted literals create UTF-8 paths, and [join] appends one path component:
 ##
 ## ```roc
 ## Path.create_all!("config")?
@@ -38,11 +38,10 @@ Path := [
 	to_os_str : Path -> OsStr
 	to_os_str = |path| OsStr.from_raw(to_raw(path))
 
-	## Returns `True` if the path exists on disk and is pointing at a regular file.
+	## Return `True` if the path exists on disk and is a regular file.
 	##
-	## This function does not traverse symbolic links; symbolic links (including
-	## broken ones) return `False`.
-	## Sockets, FIFOs, devices, and other special filesystem objects also return `False`.
+	## Does not follow symbolic links; symbolic links (including broken ones),
+	## sockets, FIFOs, devices, and other special objects return `False`.
 	is_file! : Path => Try(Bool, [PathErr(IOErr, Path)])
 	is_file! = |path|
 		match type!(path) {
@@ -52,11 +51,10 @@ Path := [
 			Err(err) => Err(err)
 		}
 
-	## Returns `True` if the path exists on disk and is pointing at a directory.
+	## Return `True` if the path exists on disk and is a directory.
 	##
-	## This function does not traverse symbolic links; symbolic links (including
-	## broken ones) return `False`.
-	## Sockets, FIFOs, devices, and other special filesystem objects also return `False`.
+	## Does not follow symbolic links; symbolic links (including broken ones),
+	## sockets, FIFOs, devices, and other special objects return `False`.
 	is_dir! : Path => Try(Bool, [PathErr(IOErr, Path)])
 	is_dir! = |path|
 		match type!(path) {
@@ -66,11 +64,10 @@ Path := [
 			Err(err) => Err(err)
 		}
 
-	## Returns `True` if the path exists on disk and is pointing at a symbolic link.
+	## Return `True` if the path exists on disk and is a symbolic link.
 	##
-	## This function will not traverse symbolic links - it checks whether the path
-	## itself is a symlink.
-	## Sockets, FIFOs, devices, and other special filesystem objects return `False`.
+	## Does not follow symbolic links; checks whether the path itself is a
+	## symlink. Sockets, FIFOs, devices, and other special objects return `False`.
 	is_sym_link! : Path => Try(Bool, [PathErr(IOErr, Path)])
 	is_sym_link! = |path|
 		match type!(path) {
@@ -80,7 +77,9 @@ Path := [
 			Err(err) => Err(err)
 		}
 
-	## Returns `True` if the path exists on disk.
+	## Return `True` if the path exists on disk.
+	##
+	## Does not follow symbolic links, so a broken symbolic link returns `True`.
 	exists! : Path => Try(Bool, [PathErr(IOErr, Path)])
 	exists! = |path|
 		match type!(path) {
@@ -89,11 +88,12 @@ Path := [
 			Err(err) => Err(err)
 		}
 
-	## Return the type of the path if the path exists on disk.
+	## Return the type of an existing path without following symbolic links.
 	##
-	## `IsOther` represents sockets, FIFOs, block and character devices, and any
-	## platform-specific object that is not a regular file, directory, or symbolic
-	## link. On Windows this includes unrecognized reparse-point types.
+	## `IsOther` covers sockets, FIFOs, block and character devices, and any
+	## other object that is not a regular file, directory, or symbolic link. On
+	## Windows, this includes non-symlink reparse points such as directory
+	## junctions.
 	type! : Path => Try([IsFile, IsDir, IsSymLink, IsOther], [PathErr(IOErr, Path)])
 	type! = |path| {
 		Host.path_type!(to_raw(path))
@@ -109,62 +109,82 @@ Path := [
 	canonicalize! : Path => Try(Path, [PathErr(IOErr, Path)])
 	canonicalize! = |path| Host.path_canonicalize!(to_raw(path)).map_ok(from_raw).map_err(|err| PathErr(err, path))
 
-	## Replace discretionary access grants on a regular-file target, preserving
-	## ownership and contents. Symbolic links are followed. OwnerOnly grants
-	## owner read/write; PublicRead additionally grants everyone read. Neither
-	## grants execute. Existing handles and privileged OS access are unaffected.
-	## On macOS the target must currently be readable to open a handle for
-	## replacing its ACL. On Linux repairing an unreadable file requires
-	## /proc/self/fd.
+	## Replace discretionary access grants on a regular file, preserving its
+	## ownership and contents.
+	##
+	## Symbolic links are followed, and non-regular files fail with
+	## `InvalidInput`. `OwnerOnly` grants owner read/write and no access to
+	## others; `PublicRead` additionally grants everyone read. Neither grants
+	## execute. Filesystems that cannot enforce the policy return `Unsupported`.
+	## Existing open handles and privileged OS accounts are unaffected. On
+	## macOS, the target must currently be readable so its ACL can be replaced;
+	## on Linux, repairing an unreadable file requires `/proc/self/fd`.
 	set_permissions! : Path, [OwnerOnly, PublicRead] => Try({}, [PathErr(IOErr, Path)])
 	set_permissions! = |path, permissions|
 		Host.path_set_permissions!(to_raw(path), permissions).map_err(|err| PathErr(err, path))
 
-	## Create a new symbolic link. A relative target is stored unchanged and
-	## resolves from the link's parent directory. The declared target kind must
-	## match the eventual target; dangling targets are allowed. Windows requires
-	## Developer Mode or permission to create symbolic links.
+	## Create a symbolic link at `link` pointing to `target`.
+	##
+	## A relative `target` is stored unchanged and resolves from `link`'s parent
+	## directory. If `target` exists, `kind` (`File` or `Directory`) must match
+	## it or the call fails with `InvalidInput`; dangling targets are allowed.
+	## Windows requires Developer Mode or permission to create symbolic links.
+	## Errors report `link`.
 	symlink! : Path, Path, [File, Directory] => Try({}, [PathErr(IOErr, Path)])
 	symlink! = |target, link, kind|
 		Host.path_symlink!(to_raw(target), to_raw(link), kind).map_err(|err| PathErr(err, link))
 
-	## Read the stored target without resolving it or converting native units.
+	## Read the stored target of a symbolic link without resolving it or
+	## converting native units.
 	read_link! : Path => Try(Path, [PathErr(IOErr, Path)])
 	read_link! = |path|
 		Host.path_read_link!(to_raw(path)).map_ok(from_raw).map_err(|err| PathErr(err, path))
 
 	## Copy a regular file and its permissions, replacing the destination file.
-	## Rejects same-file copies (including hard-link aliases) and special files.
+	##
+	## Symbolic links are followed and missing destination parent directories
+	## are not created. Same-file copies (including hard-link aliases) and
+	## non-regular files are rejected with `InvalidInput`.
 	copy! : Path, Path => Try({}, [CopyErr({ operation : Str, source : Path, destination : Path, error : IOErr })])
 	copy! = |source, destination|
 		Host.path_copy!(to_raw(source), to_raw(destination)).map_err(copy_error)
 
 	## Copy a directory tree into a new destination, following symbolic links.
-	## Missing destination parent directories are created.
-	## Permissions are preserved; timestamps, ownership, ACLs and other metadata are not.
-	## Errors may leave a partial destination. Cycles and overlapping source/destination trees are rejected.
+	##
+	## Missing destination parent directories are created. Permissions are
+	## preserved; timestamps, ownership, ACLs, and other metadata are not.
+	## Errors may leave a partial destination. Symbolic link cycles and
+	## overlapping source and destination trees are rejected.
 	copy_dir! : Path, Path => Try({}, [CopyErr({ operation : Str, source : Path, destination : Path, error : IOErr })])
 	copy_dir! = |source, destination| copy_dir_with!(source, destination, { symlinks: Follow, destination: RequireNew })
 
-	## Choose whether to preserve links and whether to merge an existing destination tree.
-	## Merge replaces regular files. Existing destination directory symlinks are rejected.
+	## Copy a directory tree with explicit symlink and destination behavior.
+	##
+	## `symlinks` chooses whether to `Follow` symbolic links or `Preserve` them
+	## as links (including dangling links). `destination` chooses `RequireNew`
+	## (fail if the destination exists) or `Merge` into an existing directory
+	## tree, replacing regular files. Existing destination symlinks where a
+	## directory or preserved link is needed are rejected.
 	copy_dir_with! : Path, Path, { symlinks : [Follow, Preserve], destination : [RequireNew, Merge] } => Try({}, [CopyErr({ operation : Str, source : Path, destination : Path, error : IOErr })])
 	copy_dir_with! = |source, destination, options|
 		Host.path_copy_dir!(to_raw(source), to_raw(destination), options).map_err(copy_error)
 
-	## Read all bytes from a file at this path.
+	## Read all bytes from the file at this path.
 	read_bytes! : Path => Try(List(U8), [PathErr(IOErr, Path)])
 	read_bytes! = |path| map_file_result(Host.file_read_bytes!(to_raw(path)), path)
 
-	## Write bytes to a file at this path, replacing any existing contents.
+	## Write bytes to the file at this path, creating it or replacing existing
+	## contents. Missing parent directories are not created.
 	write_bytes! : Path, List(U8) => Try({}, [PathErr(IOErr, Path)])
 	write_bytes! = |path, bytes| map_file_result(Host.file_write_bytes!(to_raw(path), bytes), path)
 
-	## Read a UTF-8 file at this path.
+	## Read a UTF-8 file at this path. Fails with `InvalidData` if the file
+	## contains invalid UTF-8.
 	read_utf8! : Path => Try(Str, [PathErr(IOErr, Path)])
 	read_utf8! = |path| map_file_result(Host.file_read_utf8!(to_raw(path)), path)
 
-	## Write a UTF-8 file at this path, replacing any existing contents.
+	## Write a UTF-8 string to the file at this path, creating it or replacing
+	## existing contents. Missing parent directories are not created.
 	write_utf8! : Path, Str => Try({}, [PathErr(IOErr, Path)])
 	write_utf8! = |path, content| map_file_result(Host.file_write_utf8!(to_raw(path), content), path)
 
@@ -191,40 +211,50 @@ Path := [
 	## Path.append_utf8!("events.log", "started\n")?
 	## ```
 	##
-	## This has the same creation, concurrency and failure behavior as
-	## [append_bytes!].
+	## Has the same creation, concurrency, and failure behavior as
+	## [`append_bytes!`](#Path.append_bytes!).
 	append_utf8! : Path, Str => Try({}, [PathErr(IOErr, Path)])
 	append_utf8! = |path, content| map_file_result(Host.file_append_utf8!(to_raw(path), content), path)
 
 	## Replace every occurrence of `pattern` with `replacement` in the UTF-8 file
 	## at this path.
 	##
-	## This reads the whole file, substitutes, and writes it back, so it is not
-	## atomic: a failure mid-write can leave the file partially written, exactly
-	## as a bare [write_utf8!] would.
+	## Reads the whole file, substitutes, and writes it back, so it is not
+	## atomic: a failure mid-write can leave the file partially written, just
+	## like [`write_utf8!`](#Path.write_utf8!).
 	replace_utf8! : Path, Str, Str => Try({}, [PathErr(IOErr, Path)])
 	replace_utf8! = |path, pattern, replacement| {
 		content = read_utf8!(path)?
 		write_utf8!(path, Str.replace_each(content, pattern, replacement))
 	}
 
-	## Delete a file at this path.
+	## Delete the file (or symbolic link) at this path.
 	delete! : Path => Try({}, [PathErr(IOErr, Path)])
 	delete! = |path| map_file_result(Host.file_delete!(to_raw(path)), path)
 
-	## Return the size of the file at this path in bytes.
+	## Return the size of the file at this path in bytes, following symbolic links.
 	size_in_bytes! : Path => Try(U64, [PathErr(IOErr, Path)])
 	size_in_bytes! = |path| map_file_result(Host.file_size_in_bytes!(to_raw(path)), path)
 
-	## Check whether the file at this path has any executable bit set.
+	## Check whether the path is executable, following symbolic links.
+	##
+	## On Unix, checks whether any execute permission bit (`0o111`) is set. On
+	## Windows, checks that the path exists and has an `.exe`, `.bat`, `.cmd`,
+	## or `.com` extension (case-insensitive).
 	is_executable! : Path => Try(Bool, [PathErr(IOErr, Path)])
 	is_executable! = |path| map_file_result(Host.file_is_executable!(to_raw(path)), path)
 
-	## Check whether the file at this path has a readable owner permission bit set.
+	## Check whether the path is readable, following symbolic links.
+	##
+	## On Unix, checks whether the owner read permission bit (`0o400`) is set.
+	## On Windows, returns `True` for any path whose metadata can be read.
 	is_readable! : Path => Try(Bool, [PathErr(IOErr, Path)])
 	is_readable! = |path| map_file_result(Host.file_is_readable!(to_raw(path)), path)
 
-	## Check whether the file at this path has a writable owner permission bit set.
+	## Check whether the path is writable, following symbolic links.
+	##
+	## On Unix, checks whether the owner write permission bit (`0o200`) is set.
+	## On Windows, checks that the read-only attribute is not set.
 	is_writable! : Path => Try(Bool, [PathErr(IOErr, Path)])
 	is_writable! = |path| map_file_result(Host.file_is_writable!(to_raw(path)), path)
 
@@ -262,7 +292,7 @@ Path := [
 	hard_link! = |original, link|
 		map_file_result(Host.file_hard_link!(to_raw(original), to_raw(link)), original)
 
-	## Rename a file from `from` to `to`.
+	## Rename a file or directory from `from` to `to`.
 	##
 	## Errors report `from`; a failure may still concern `to`, such as its
 	## parent directory not existing.
@@ -312,8 +342,10 @@ Path := [
 	from_interpolation = |segments|
 		Str.from_interpolation(segments).map_ok(|assemble| |values| Utf8(assemble(values)))
 
-	## Parse and encode every path representation as a lossless tagged value.
+	## Parse any path representation from a lossless tagged value.
 	parser_for : _
+
+	## Encode any path representation as a lossless tagged value.
 	encoder_for : _
 
 	## Create a Unix path from a Roc string by storing its UTF-8 bytes.
@@ -332,7 +364,8 @@ Path := [
 	windows_u16s : List(U16) -> Path
 	windows_u16s = |list| WindowsU16s(list)
 
-	## Convert a path to a string if its raw representation is valid text.
+	## Convert a path to a string if its raw representation is valid text, or
+	## return `Err(InvalidStr(index))` at the first invalid byte or UTF-16 unit.
 	to_str : Path -> Try(Str, [InvalidStr(U64)])
 	to_str = |path|
 		match path {
@@ -378,13 +411,13 @@ Path := [
 	##
 	## A string literal is stored as UTF-8, while the operating system hands
 	## back native units, so `Path.list!("src")?.contains("src/main.roc")`
-	## compares text with native units. The rules are those of
-	## [`OsStr.is_eq`](OsStr#is_eq): valid Unicode is equal when it is the same
-	## text, and invalid native units equal only identical units of the same kind.
+	## compares text with native units. The rules are those of [OsStr.is_eq]:
+	## valid Unicode is equal when it is the same text, and invalid native units
+	## equal only identical units of the same kind.
 	##
 	## Paths are not normalized. `a/b` and `a\b`, `./a` and `a`, and names that
 	## differ in case or Unicode normal form are all unequal, even where the
-	## file system would treat them as one file.
+	## filesystem would treat them as one file.
 	is_eq : Path, Path -> Bool
 	is_eq = |left, right| to_os_str(left) == to_os_str(right)
 
@@ -429,7 +462,11 @@ Path := [
 				},
 		)
 
-	## Returns everything after the last directory separator.
+	## Return everything after the last directory separator (`/` for UTF-8 and
+	## Unix paths, `/` or `\` for Windows paths).
+	##
+	## Fails with `IsDirPath` if the path ends with a separator, or `EndsInDots`
+	## if it ends with `..`. Preserves the input representation.
 	filename : Path -> Try(Path, [IsDirPath, EndsInDots])
 	filename = |path|
 		match path {
@@ -473,9 +510,12 @@ Path := [
 				}
 		}
 
-	## Returns everything after the first dot in the filename that is not a
-	## leading dot: `txt` for `notes.txt`, `tar.gz` for `archive.tar.gz`, and
-	## nothing for `.gitignore`.
+	## Return everything after the first non-leading dot in the filename: `txt`
+	## for `notes.txt`, `tar.gz` for `archive.tar.gz`, and an empty path for
+	## `.gitignore`.
+	##
+	## Fails with `IsDirPath` or `EndsInDots` under the same conditions as
+	## [filename].
 	ext : Path -> Try(Path, [IsDirPath, EndsInDots])
 	ext = |path|
 		match filename(path) {
@@ -485,7 +525,8 @@ Path := [
 			Ok(WindowsU16s(u16s)) => Ok(WindowsU16s(ext_units_u16(u16s)))
 		}
 
-	## Adds a separator and a string component to the path.
+	## Append a separator (`/` for UTF-8 and Unix paths, `\` for Windows paths)
+	## and a string component to the path.
 	join : Path, Str -> Path
 	join = |path, str|
 		match path {

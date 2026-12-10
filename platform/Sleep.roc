@@ -17,17 +17,27 @@ nanos_from_millis : U64 -> U64
 nanos_from_millis = |milliseconds| milliseconds.times_saturated(1_000_000)
 
 ## Pause the current process for a requested duration.
+##
+## For a computed [Duration], call [`Duration.sleep!`](../Duration/#Duration.sleep!).
 Sleep :: [].{
 
 	## Sleep for the specified number of milliseconds.
+	##
+	## Values above [U64.highest] nanoseconds (about 584 years) saturate at that
+	## maximum. `0` returns immediately unless a caught signal is pending.
+	## Returns `Err(Interrupted)` if a caught signal is pending or arrives
+	## before the sleep finishes.
 	millis! : U64 => Try({}, [Interrupted])
 	millis! = |milliseconds| widen_interrupted(Host.sleep_nanos!(nanos_from_millis(milliseconds)))
 
 	## Sleep for the specified number of seconds.
 	##
 	## The duration is truncated to whole milliseconds, so `Sleep.seconds!(1.5)`
-	## sleeps for 1500 ms. Negative and `NaN` durations return immediately, and
-	## durations too long for the host to count saturate at about 584 years.
+	## sleeps for 1500 ms. Negative and `NaN` durations return immediately unless
+	## a caught signal is pending. Durations longer than [U64.highest]
+	## nanoseconds (about 584 years) saturate at that maximum. Returns
+	## `Err(Interrupted)` if a caught signal is pending or arrives before the
+	## sleep finishes.
 	seconds! : F64 => Try({}, [Interrupted])
 	seconds! = |seconds| widen_interrupted(Host.sleep_nanos!(nanos_from_millis(millis_from_seconds(seconds))))
 }

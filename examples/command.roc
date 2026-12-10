@@ -24,8 +24,8 @@ main! = |_args| {
 	Stdout.line!("Command config: ${Str.inspect(env_cmd)}")?
 	env_cmd.call!()?
 
-	# `run!` returns the exit status and the output as data, so a command that
-	# fails is yours to handle. Output is printed as text.
+	# `run!` captures output and returns it with the exit status, so a failing
+	# command is yours to handle.
 	output = Cmd.new("cat").arg("non_existent.txt").run!()?
 	Stdout.line!("Status: ${Str.inspect(output.status)}")?
 	Stdout.line!("Stderr: ${output.stderr_utf8_lossy().trim()}")?

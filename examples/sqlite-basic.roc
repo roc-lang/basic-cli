@@ -8,7 +8,7 @@ import pf.Sqlite
 import pf.Sqlite.Decoder
 import pf.Path
 
-# Sql to create the table:
+# SQL to create the table:
 # CREATE TABLE todos (
 #     id INTEGER PRIMARY KEY AUTOINCREMENT,
 #     task TEXT NOT NULL,
@@ -25,8 +25,8 @@ main! = |_args| {
 	# This example only reads, so it opens the file read-only.
 	db = Sqlite.open!(db_path, { mode: ReadOnly }) ? |err| OpenDatabaseFailed(err)
 
-	# `query_one!` when you expect exactly one row. A column is named by its
-	# name, or by its position: `0` is the first.
+	# Use `query_one!` when you expect exactly one row. Columns can be selected
+	# by name or by 0-based position.
 	count = db.query_one!("SELECT COUNT(*) FROM todos", Decoder.i64(0)) ? |err| CountTodosFailed(err)
 	Stdout.line!("There are ${count.to_str()} todos.")?
 
@@ -57,7 +57,7 @@ print_todo! : Todo => Try({}, _)
 print_todo! = |todo|
 	Stdout.line!("    id: ${todo.id.to_str()}, task: ${todo.task}, status: ${status_to_str(todo.status)}")
 
-# `query_all!` when you expect any number of rows.
+# Use `query_all!` when you expect any number of rows.
 #
 # The `${…}` is not pasted into the SQL: it is sent to SQLite as the value of
 # a parameter, so it needs no quoting or escaping.

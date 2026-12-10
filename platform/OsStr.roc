@@ -2,17 +2,21 @@ import InternalUtf16
 
 ## Represent operating-system strings without losing non-Unicode data.
 ##
-## Native Unix bytes and Windows UTF-16 units roundtrip through host effects;
-## use [`display`](#display) only when a lossy representation is acceptable.
+## Native Unix bytes and Windows UTF-16 code units roundtrip through platform
+## effects without loss; use [display] only when a lossy string is acceptable.
+## Platform effects accept UTF-8 values on all platforms and reject raw
+## representations from another operating system with `Unsupported`.
 OsStr := [
 	Utf8(Str),
 	UnixBytes(List(U8)),
 	WindowsU16s(List(U16)),
 ].{
 
-	## Create an OS string from a dynamic UTF-8 `Str`. String literals can be used
-	## directly wherever an `OsStr` is expected. The host lowers UTF-8 text to the
-	## active OS representation.
+	## Create an OS string from a dynamic UTF-8 `Str`.
+	##
+	## String literals can be used directly wherever an `OsStr` is expected.
+	## Platform operations convert UTF-8 values to the native OS encoding
+	## automatically.
 	from_str : Str -> OsStr
 	from_str = |str| Utf8(str)
 
@@ -46,11 +50,16 @@ OsStr := [
 	from_interpolation = |segments|
 		Str.from_interpolation(segments).map_ok(|assemble| |values| Utf8(assemble(values)))
 
-	## Parse and encode every OS string representation as a lossless tagged value.
+	## Parse any OS string representation from a lossless tagged value.
 	parser_for : _
+
+	## Encode any OS string representation as a lossless tagged value.
 	encoder_for : _
 
-	## Convert an OS string to a string if its raw representation is valid text.
+	## Convert an OS string to a UTF-8 `Str` if its contents are valid Unicode.
+	##
+	## Returns `Err(InvalidStr(index))` with the byte index (for Unix bytes) or
+	## UTF-16 code unit index (for Windows units) of the first invalid sequence.
 	to_str_try : OsStr -> Try(Str, [InvalidStr(U64)])
 	to_str_try = |os_str|
 		match to_raw(os_str) {
@@ -63,13 +72,14 @@ OsStr := [
 			WindowsU16s(u16s) => InternalUtf16.to_str(u16s)
 		}
 
-	## Convert an OS string to the bytes that represent it, for writing to a byte
-	## stream such as [Stdout.write_bytes!] or [Stderr.write_bytes!].
+	## Convert an OS string to bytes, for writing to a byte stream such as
+	## [`Stdout.write_bytes!`](../Stdout/#Stdout.write_bytes!) or
+	## [`Stderr.write_bytes!`](../Stderr/#Stderr.write_bytes!).
 	##
-	## UTF-8 text and Unix OS strings return their exact bytes, so non-Unicode Unix
-	## data is preserved. Windows OS strings are UTF-16 code units rather than bytes,
-	## so they are encoded as UTF-8 with unpaired surrogates replaced by U+FFFD;
-	## that conversion is lossy and must not be used for roundtripping.
+	## UTF-8 text and Unix OS strings return their exact bytes, preserving
+	## non-Unicode Unix data. Windows OS strings store UTF-16 code units, so
+	## `to_bytes` encodes them as UTF-8 with unpaired surrogates replaced by
+	## U+FFFD; that conversion is lossy and must not be used for roundtripping.
 	to_bytes : OsStr -> List(U8)
 	to_bytes = |os_str|
 		match to_raw(os_str) {
@@ -154,7 +164,7 @@ OsStr := [
 				}
 		}
 
-	## Expose the host ABI representation.
+	## Unwrap an OS string into its underlying tagged representation.
 	to_raw : OsStr -> [Utf8(Str), UnixBytes(List(U8)), WindowsU16s(List(U16))]
 	to_raw = |os_str|
 		match os_str {
@@ -163,7 +173,7 @@ OsStr := [
 			WindowsU16s(u16s) => WindowsU16s(u16s)
 		}
 
-	## Build an OS string from the host ABI representation.
+	## Construct an OS string from its tagged representation.
 	from_raw : [Utf8(Str), UnixBytes(List(U8)), WindowsU16s(List(U16))] -> OsStr
 	from_raw = |raw|
 		match raw {
