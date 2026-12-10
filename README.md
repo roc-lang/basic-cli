@@ -23,8 +23,6 @@ CI builds and runs the platform on these targets:
 
 Release bundles ship prebuilt hosts only for these common targets to keep archive size down. If you need another target, you can build the platform host from source (see [CONTRIBUTING.md](CONTRIBUTING.md)).
 
-Prebuilt Windows support is x86-64 only and links against the UCRT built into Windows 10 and 11, so applications do not need a separate Visual C++ runtime. Windows library sources, build commands, hashes, and licenses ship inside the platform bundle under `targets/x64win/PROVENANCE.json` and `targets/x64win/licenses/`. The bundle's `THIRD_PARTY_LICENSES.md` contains notices for all third-party code linked into every target's host.
-
 ## Examples
 
 The [examples](examples/) directory has runnable CLI programs covering files, commands, URLs, HTTP, SQLite, TCP/TLS, terminal raw mode, and standard I/O.
