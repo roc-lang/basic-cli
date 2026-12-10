@@ -7,7 +7,7 @@
 
 A Roc [platform](https://github.com/roc-lang/roc/wiki/Roc-concepts-explained#platform) for command-line programs.
 
-`basic-cli` provides effects and types for files, paths, directories, OS strings, environment variables, OS target discovery, standard I/O, terminal raw mode, child processes, signals, HTTP/HTTPS, TCP (including TLS client connections), Unix domain sockets, URLs, SQLite, random seeds, locales, sleeping, durations, and monotonic and UTC clocks.
+`basic-cli` provides filesystem, process, terminal, networking (HTTP, TCP/TLS, Unix sockets), SQLite, environment, random, locale, and clock effects for native CLI apps.
 
 ## Supported targets
 
@@ -21,7 +21,9 @@ CI builds and runs the platform on these targets:
 | `arm64musl` | Linux (musl) | ARM64 |
 | `x64win` | Windows | x86-64 |
 
-Other targets are not supported. Windows support is x86-64 only and links against the UCRT built into Windows 10 and 11, so applications do not need a separate Visual C++ runtime. Windows library sources, build commands, hashes, and licenses ship inside the platform bundle under `targets/x64win/PROVENANCE.json` and `targets/x64win/licenses/`. The bundle's `THIRD_PARTY_LICENSES.md` contains notices for all third-party code linked into every target's host.
+Release bundles ship prebuilt hosts only for these common targets to keep archive size down. If you need another target, you can build the platform host from source (see [CONTRIBUTING.md](CONTRIBUTING.md)).
+
+Prebuilt Windows support is x86-64 only and links against the UCRT built into Windows 10 and 11, so applications do not need a separate Visual C++ runtime. Windows library sources, build commands, hashes, and licenses ship inside the platform bundle under `targets/x64win/PROVENANCE.json` and `targets/x64win/licenses/`. The bundle's `THIRD_PARTY_LICENSES.md` contains notices for all third-party code linked into every target's host.
 
 ## Examples
 
