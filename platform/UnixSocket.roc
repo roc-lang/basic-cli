@@ -29,9 +29,6 @@ accept_wait = |accept_timeout|
 ## apply, and empty, abstract, or NUL-containing addresses are rejected. Socket
 ## pathnames are never removed implicitly when closing or releasing a listener.
 ##
-## See the [host runtime behavior](https://github.com/roc-lang/basic-cli#host-runtime-behavior)
-## for additional runtime details.
-##
 ## ```roc
 ## listener = UnixSocket.listen!("/tmp/app.sock")?
 ## conn = listener.accept!({ accept_timeout: NoTimeout, io_timeout: Duration.seconds(30) })?

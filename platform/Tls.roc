@@ -2,9 +2,6 @@
 ## [`Tcp.connect_tls!`](../Tcp/#Tcp.connect_tls!) and for HTTPS through
 ## [`Http.send!`](../Http/#Http.send!) and
 ## [`Http.send_streaming!`](../Http/#Http.send_streaming!).
-##
-## See the [host runtime behavior](https://github.com/roc-lang/basic-cli#host-runtime-behavior)
-## for where the default roots come from.
 Tls :: [].{
 
 	## Which server certificates a client accepts.

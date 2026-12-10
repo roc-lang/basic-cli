@@ -24,8 +24,9 @@ import http.Response
 ## defaults to `Content-Type: text/plain`; an empty body adds no content type.
 ## Explicit `Content-Type` headers are always kept.
 ##
-## See the [host runtime behavior](https://github.com/roc-lang/basic-cli#host-runtime-behavior)
-## for HTTP protocol, TLS trust, and timeout details.
+## Requests use HTTP/1 only, and request bodies are sent in full (not
+## streamed). HTTPS validates server certificates using [Tls.Trust] defaults
+## (bundled WebPKI roots, ignoring the OS trust store and `SSL_CERT_FILE`).
 Http :: [].{
 
 	## Failures while sending a request, reading its body, or following redirects.

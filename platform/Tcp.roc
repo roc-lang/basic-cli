@@ -18,9 +18,6 @@ accept_wait = |accept_timeout|
 
 ## Connect to TCP servers, accept TCP clients, and exchange bytes and lines.
 ##
-## See the [host runtime behavior](https://github.com/roc-lang/basic-cli#host-runtime-behavior)
-## for additional runtime details.
-##
 ## Every network or OS failure is `TcpErr(IOErr)`, so results compare with `==`
 ## (for example, `result == Err(TcpErr(ConnectionRefused))`). A caught pending
 ## signal returns bare `Interrupted` from waits. An interrupted read keeps its
