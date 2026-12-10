@@ -23,7 +23,7 @@ main! = |args| {
 			Path.copy_dir!(source, staged)?
 			Path.write_utf8!(Path.join(staged, "RELEASE.txt"), "Prepared with basic-cli\n")?
 
-			# The destination must be new, protecting an existing release from overwrite.
+			# `copy_dir!` fails if the destination already exists, so it never overwrites an existing release.
 			Path.copy_dir!(staged, destination)?
 			Ok({})
 		},

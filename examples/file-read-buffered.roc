@@ -1,8 +1,7 @@
 ## Read a file incrementally with a buffer instead of loading it all at once.
 ##
-## This can be useful to process large files without using a lot of RAM or
-## requiring the user to wait until the complete file is processed when they
-## only wanted to look at the first page.
+## Buffered reading keeps memory bounded on large files and lets you stop early
+## instead of waiting for the whole file.
 app [main!] { pf: platform "https://github.com/roc-lang/basic-cli/releases/download/0.28.1/7brgwR8YUqfeGrkdfF1V4GPPN7DnP7ftqub9KcrTEZtr.tar.zst" }
 
 import pf.OsStr
