@@ -501,7 +501,7 @@ dependencies = [
 
 [[package]]
 name = "roc_host"
-version = "0.28.1"
+version = "0.29.0"
 dependencies = [
  "bytes",
  "getrandom 0.2.16",
