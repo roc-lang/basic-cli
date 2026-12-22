@@ -1092,6 +1092,17 @@
           "contains": ["left in raw mode\n"]
         },
         {
+          "name": "stack-overflow",
+          "valgrind": false,
+          "args": ["stack-overflow"],
+          "pty": true,
+          "await_raw_mode": true,
+          "stdin": "q",
+          "exit_code": 1,
+          "expect_crash": true,
+          "contains": ["[ROC CRASHED] This Roc program overflowed its stack memory."]
+        },
+        {
           "name": "terminated",
           "valgrind": false,
           "args": ["error"],

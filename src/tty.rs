@@ -64,6 +64,11 @@ pub(crate) fn restore() {
     let _ = raw_mode.disable(sys::disable);
 }
 
+/// `restore` for a fault handler, which cannot take a lock or allocate.
+pub(crate) fn restore_from_fault_handler() {
+    sys::restore_saved_mode();
+}
+
 #[cfg(unix)]
 mod sys {
     use std::cell::UnsafeCell;
@@ -161,12 +166,17 @@ mod sys {
     }
 
     /// Only async-signal-safe calls are allowed here.
-    extern "C" fn restore_and_terminate(signal: libc::c_int) {
+    pub(super) fn restore_saved_mode() {
         let terminal = TERMINAL.load(Ordering::SeqCst);
+        if terminal != NO_TERMINAL {
+            unsafe { libc::tcsetattr(terminal, libc::TCSANOW, SAVED_MODE.0.get().cast()) };
+        }
+    }
+
+    /// Only async-signal-safe calls are allowed here.
+    extern "C" fn restore_and_terminate(signal: libc::c_int) {
+        restore_saved_mode();
         unsafe {
-            if terminal != NO_TERMINAL {
-                libc::tcsetattr(terminal, libc::TCSANOW, SAVED_MODE.0.get().cast());
-            }
             // Die from the signal itself, so the parent sees the usual status.
             libc::signal(signal, libc::SIG_DFL);
             libc::raise(signal);
@@ -306,11 +316,15 @@ mod sys {
         if crate::signals::dispatch_console_event(event) {
             return TRUE;
         }
+        restore_saved_mode();
+        FALSE
+    }
+
+    pub(super) fn restore_saved_mode() {
         let console = CONSOLE.load(Ordering::SeqCst);
         if !console.is_null() {
             unsafe { SetConsoleMode(console, SAVED_MODE.load(Ordering::SeqCst)) };
         }
-        FALSE
     }
 }
 

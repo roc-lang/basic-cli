@@ -34,6 +34,7 @@ mod unix_socket;
 #[allow(clippy::upper_case_acronyms, clippy::enum_variant_names)]
 mod roc_platform_abi;
 mod sqlite;
+mod stack_overflow;
 mod tcp;
 mod tls;
 mod tty;
@@ -2366,6 +2367,7 @@ pub fn rust_main(argc: i32, argv: *const *const c_char) -> i32 {
             ignore_sigpipe as *const () as libc::sighandler_t,
         );
     }
+    stack_overflow::install_for_current_thread();
     let mut roc_host = resources::make_host();
     set_roc_host(&mut roc_host);
     resources::bind_host_thread();
