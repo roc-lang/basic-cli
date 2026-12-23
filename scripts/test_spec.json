@@ -363,6 +363,25 @@
       ]
     },
     {
+      "path": "examples/http-pending.roc",
+      "cases": [
+        {
+          "name": "server-available",
+          "helper": "http",
+          "timeout": 15,
+          "live_handles": 0,
+          "stdout_contains": ["Checked progress while the commit ran: True\nCommit finished with status 200: waited 2000 ms\n"],
+          "valgrind": false
+        },
+        {
+          "name": "connection-refused",
+          "live_handles": 0,
+          "exit_code": 1,
+          "contains": ["Failed(HttpErr(Other("]
+        }
+      ]
+    },
+    {
       "path": "examples/http-simple.roc",
       "cases": [
         {
@@ -937,6 +956,56 @@
       ]
     },
     {
+      "path": "tests/http-in-flight.roc",
+      "cases": [
+        {
+          "name": "in-flight-requests",
+          "args": ["in-flight"],
+          "helper": "http",
+          "timeout": 20,
+          "temp_cwd": true,
+          "live_handles": 0,
+          "stdout_contains": ["waiting while other requests are sent: ok\nthe response is returned again: ok\na zero wait returns what has arrived: ok\n"]
+        },
+        {
+          "name": "redirects-and-one-deadline",
+          "args": ["redirects"],
+          "helper": "http",
+          "timeout": 30,
+          "temp_cwd": true,
+          "live_handles": 0,
+          "stdout_contains": ["following redirects: ok\nthe redirect limit: ok\nsecurity checks: ok\nredirects across waits and one deadline: ok\n"]
+        },
+        {
+          "name": "start-does-not-wait-and-the-timeout-counts-from-start",
+          "args": ["timing"],
+          "helper": "http",
+          "timeout": 20,
+          "temp_cwd": true,
+          "live_handles": 0,
+          "stdout_contains": ["start! returns at once: ok\nprogress without an HTTP call: ok\nthe timeout counts from start!: ok\na response that arrived in time is kept: ok\n"],
+          "valgrind": false
+        },
+        {
+          "name": "close-and-errors",
+          "args": ["close-and-errors"],
+          "helper": "http",
+          "timeout": 20,
+          "temp_cwd": true,
+          "live_handles": 0,
+          "stdout_contains": ["close! cancels: ok\nfailures come back from the waits: ok\nerror rows: ok\n"]
+        },
+        {
+          "name": "extra-argument-is-the-callers-error",
+          "args": ["close-and-errors", "unexpected"],
+          "temp_cwd": true,
+          "live_handles": 0,
+          "exit_code": 1,
+          "contains": ["Program exited with error: UnexpectedArguments"]
+        }
+      ]
+    },
+    {
       "path": "tests/http-redirects.roc",
       "cases": [
         {
@@ -984,6 +1053,16 @@
           "temp_cwd": true,
           "live_handles": 0,
           "stdout_contains": ["MaxBytes(1000): Err(ReadLimitExceeded(1000))\nMaxBytes(199_999): Err(ReadLimitExceeded(199999))\na chunk and the remainder: 200000 bytes, checksum 24995206\nthe remainder is the larger part: True\nafter the end: Ok([])\nMaxBytes(300_000) of 300,000: 300000 bytes, checksum 37494610\nNoLimit: 300000 bytes, equal: True\n"]
+        },
+        {
+          "name": "bounded-reads",
+          "args": ["read-within"],
+          "helper": "http",
+          "timeout": 20,
+          "temp_cwd": true,
+          "live_handles": 0,
+          "stdout_contains": ["first: \"one,\"\nno wait: NotReady\nshort wait: NotReady\narrived meanwhile: \"two\"\nthen: EndOfInput\n"],
+          "valgrind": false
         },
         {
           "name": "idle-timeout-then-continue",

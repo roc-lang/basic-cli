@@ -1,5 +1,5 @@
 ## Exercise `Http.send_streaming!` against ci/rust_http_server: the head before
-## the body, chunk sizes, `read_to_end!` and its limit, both timeouts, failures
+## the body, chunk sizes, bounded reads, `read_to_end!` and its limit, both timeouts, failures
 ## that end a body, and downloads through `File.Writer.write_stream!`.
 ## scripts/test.py checks that no response handle is left open in any mode.
 app [main!] {
@@ -12,6 +12,7 @@ import pf.File
 import pf.Http
 import pf.OsStr
 import pf.Path
+import pf.Sleep
 import pf.Stdout
 import http.Request
 
@@ -26,6 +27,7 @@ main! = |args| {
 		"head" => head!()
 		"chunks" => chunks!()
 		"read-to-end" => read_to_end!()
+		"read-within" => read_within!()
 		"idle-timeout" => idle_timeout!()
 		"zero-timeouts" => zero_timeouts!()
 		"deadline" => deadline!()
@@ -49,6 +51,28 @@ expect checksum([1, 2, 250]) == 253
 
 text : List(U8) -> Str
 text = |bytes| Str.inspect(Str.from_utf8_lossy(bytes))
+
+## Reads with a limit of their own, of a body that goes quiet for a second.
+## This app never calls `Http.start!`, so nothing runs in the background and a
+## wait of zero has to pick up what has arrived by itself.
+read_within! : () => Try({}, _)
+read_within! = || {
+	response = Http.send_streaming!(get("/stream/slow"), {})?
+	Stdout.line!("first: ${bounded_read!(response, Duration.seconds(10))}")?
+	Stdout.line!("no wait: ${bounded_read!(response, Duration.zero)}")?
+	Stdout.line!("short wait: ${bounded_read!(response, Duration.millis(100))}")?
+	Sleep.millis!(2000)?
+	Stdout.line!("arrived meanwhile: ${bounded_read!(response, Duration.zero)}")?
+	Stdout.line!("then: ${bounded_read!(response, Duration.seconds(10))}")
+}
+
+bounded_read! : Http.StreamingResponse, Duration => Str
+bounded_read! = |response, wait|
+	match response.read_within!(wait) {
+		Ok(Ready(bytes)) => text(bytes)
+		Ok(NotReady) => "NotReady"
+		Err(err) => Str.inspect(err)
+	}
 
 ## The status, headers and declared length are there before the body is read,
 ## and a body that is not wanted is never read.

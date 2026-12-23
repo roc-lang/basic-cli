@@ -29,7 +29,9 @@ The rules the model holds `Http` to, from `platform/Http.roc`:
   hop. Its body arrives in full. A short body is `BadBody`. A stall longer
   than the idle timeout or past the deadline is `Timeout`. A connection
   closed with no response is `Other`. `MaxBytes` below the body's size is
-  `ReadLimitExceeded`. `chunks` are non-empty and at most 64 KiB.
+  `ReadLimitExceeded`. `chunks` are non-empty and at most 64 KiB, and so is
+  what `read_within!` returns, whose own wait replaces the idle timeout.
+* `Http.start!` and its waits give what `Http.send_streaming!` gives.
 * A caught signal interrupts a waiting request or body read, and is then
   there to acknowledge. This is checked on Unix only.
 
@@ -327,7 +329,7 @@ def check_hops(expected: list[Hop], log: list[dict]) -> str | None:
 
 
 def check_result(scenario: dict, expected: Expected, lines: list[str], interrupted: bool) -> str | None:
-    mode = scenario["request"]["mode"]
+    mode = scenario["request"]["mode"].removeprefix("start-")
     if interrupted:
         if not lines or lines[-1] != "[User1]":
             return f"acknowledging returned {lines[-1:]}, expected [User1]"
@@ -345,7 +347,7 @@ def check_result(scenario: dict, expected: Expected, lines: list[str], interrupt
     def too_slow(ms: int) -> str | None:
         if interrupted:
             return "Interrupted"
-        if mode != "send" and idle != "none" and ms > int(idle):
+        if mode != "send" and (head_stall or mode != "within") and idle != "none" and ms > int(idle):
             return "HttpErr(Timeout)"
         if deadline and ms > deadline:
             return "HttpErr(Timeout)"
@@ -397,7 +399,7 @@ def check_body(route: dict, mode: str, lines: list[str], stalled: str | None) ->
             shown = abbreviate(actual[1]) if isinstance(actual[1], bytes) else actual[1]
             return f"the body read returned {actual[0]} {shown}, expected {want[0]} {abbreviate(want[1]) if isinstance(want[1], bytes) else want[1]}"
         return None
-    # chunks
+    # chunks and within
     if not lines or lines[-1] != "end":
         return f"malformed chunks reply {lines[-3:]}"
     items = [parse(line) for line in lines[:-1]]
@@ -455,7 +457,7 @@ def generate(rng: random.Random, number: int, ports: tuple[int, int], interrupts
     size = rng.choice([0, 10, 1000, 70_000, 200_000])
     body = bytes(rng.randrange(256) for _ in range(min(size, 2000))) * max(1, size // 2000) if size else b""
     body = body[:size]
-    mode = rng.choice(["send", "to_end", "to_end", "chunks", "chunks", "max"])
+    mode = rng.choice(["send", "to_end", "to_end", "chunks", "chunks", "within", "within", "max"])
     if mode == "max":
         mode = f"max-{rng.choice([0, 1, max(0, size - 1), size, size + 1])}"
     final = {"status": rng.choice([200, 200, 201, 404, 500]),
@@ -481,6 +483,8 @@ def generate(rng: random.Random, number: int, ports: tuple[int, int], interrupts
         mode = "to_end"
     if mode == "send" and not interrupt and final.get("stall") and final["stall"]["ms"] >= LONG_STALL_MS and not deadline:
         final["stall"]["ms"] = OK_STALL_MS
+    if mode != "send" and rng.random() < 0.4:
+        mode = f"start-{mode}"
     routes[final_path] = final
     method = rng.choice(["GET", "POST", "POST", "PUT"])
     body_out = bytes(rng.randrange(256) for _ in range(rng.choice([0, 5, 300]))) if method != "GET" else b""
