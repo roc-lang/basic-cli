@@ -1,5 +1,5 @@
 use core::mem::ManuallyDrop;
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::roc_platform_abi::*;
@@ -34,6 +34,9 @@ type HttpTransportErrTag = BadBodyOrBadPemOrInterruptedOrNetworkErrorOrOtherOrTi
 // hang. `examples/http-client.roc` guards the exit path by reaching the test
 // server by host name. DNS now uses our bounded broker, whose native workers
 // are also process-owned and never joined during host teardown.
+//
+// Without a thread of its own, the runtime runs its tasks only while a hosted
+// call is inside `block_on`. `Http.start!` needs more: see `drive_in_background`.
 static TOKIO_RUNTIME: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| {
     tokio::runtime::Builder::new_current_thread()
         .enable_io()
@@ -292,17 +295,19 @@ fn send_request(request: HyperRequest, timeout_ms: u64, roc_host: &RocHost) -> H
 //
 // The request is sent by the same client type as `Http.send!`, with pooling
 // off: each response owns its connection, which hyper drives from a task on
-// `TOKIO_RUNTIME`. That task only runs while a hosted call is inside
-// `block_on`, so wherever the body is given up (`StreamingBody::close`) the
-// runtime is turned a few times to let the task see it and close the socket.
+// `TOKIO_RUNTIME`. Before the first `Http.start!`, that task only runs while a
+// hosted call is inside `block_on`, so wherever the body is given up
+// (`StreamingBody::close`) the runtime is turned a few times to let the task
+// see it and close the socket.
 // ----------------------------------------------------------------------------
 
 /// The largest chunk handed to Roc.
 const MAX_CHUNK_BYTES: usize = 64 * 1024;
 
-/// How often the runtime is turned after a body has been given up. One turn
-/// lets the connection task observe the dropped body and finish; the others
-/// cover a TLS session that needs another poll to shut down.
+/// How often the runtime is turned after a body has been given up, or before a
+/// bounded read gives up. One turn lets the connection task observe a dropped
+/// body and finish; the others cover a TLS session that needs another poll to
+/// shut down.
 const SETTLE_TURNS: usize = 4;
 
 /// A transport failure, as `Http.TransportErr` names it.
@@ -373,6 +378,14 @@ fn request_host(request: &HyperRequest) -> String {
         .to_string()
 }
 
+/// Sleep until an instant, or forever.
+async fn sleep_until(until: Option<Instant>) {
+    match until {
+        Some(until) => tokio::time::sleep_until(tokio::time::Instant::from_std(until)).await,
+        None => std::future::pending().await,
+    }
+}
+
 /// Poll cancellation, then the clock, then readiness. `tokio::time::timeout`
 /// polls its inner future first, which would let ready I/O beat an expired
 /// timeout. Use an absolute clock so constructing a connector costs time too.
@@ -389,12 +402,7 @@ async fn await_io<T>(
     tokio::select! {
         biased;
         _ = crate::signals::cancelled() => Err(Failure::Interrupted),
-        _ = async {
-            match until {
-                Some(until) => tokio::time::sleep_until(tokio::time::Instant::from_std(until)).await,
-                None => std::future::pending::<()>().await,
-            }
-        } => Err(Failure::Timeout),
+        () = sleep_until(until) => Err(Failure::Timeout),
         result = operation => Ok(result),
     }
 }
@@ -429,13 +437,38 @@ pub struct StreamingBody {
     deadline: Option<Instant>,
 }
 
+/// How long a wait for the next frame may take. The deadline bounds it too.
+#[derive(Clone, Copy)]
+enum Patience {
+    IdleTimeout,
+    /// Until this instant instead of the idle timeout; `None` is forever.
+    Until(Option<Instant>),
+}
+
 /// Why a wait for the next frame stopped without one.
+#[derive(Debug, PartialEq, Eq)]
 enum Stalled {
     Interrupted,
-    /// Nothing arrived within the idle timeout. The body is intact and the
-    /// wait can be repeated.
+    /// Nothing arrived while the wait's `Patience` lasted. The body is intact
+    /// and the wait can be repeated.
     Idle,
     Failed(Failure),
+}
+
+impl From<Failure> for Stalled {
+    fn from(failure: Failure) -> Self {
+        match failure {
+            Failure::Interrupted => Stalled::Interrupted,
+            failure => Stalled::Failed(failure),
+        }
+    }
+}
+
+/// Let the runtime's other tasks handle what is ready.
+async fn turn_runtime() {
+    for _ in 0..SETTLE_TURNS {
+        tokio::task::yield_now().await;
+    }
 }
 
 /// Let the connection task of a body that was just given up close its socket.
@@ -445,11 +478,7 @@ fn settle() {
     if tokio::runtime::Handle::try_current().is_ok() {
         return;
     }
-    TOKIO_RUNTIME.block_on(async {
-        for _ in 0..SETTLE_TURNS {
-            tokio::task::yield_now().await;
-        }
-    });
+    TOKIO_RUNTIME.block_on(turn_runtime());
 }
 
 /// The time allowed for one wait: the idle timeout, cut short by the deadline.
@@ -519,7 +548,7 @@ impl StreamingBody {
     }
 
     /// Wait for the next non-empty data frame. `Ok(None)` is the end of the body.
-    fn next_frame(&mut self) -> Result<Option<bytes::Bytes>, Stalled> {
+    fn next_frame(&mut self, patience: Patience) -> Result<Option<bytes::Bytes>, Stalled> {
         use http_body_util::BodyExt;
 
         loop {
@@ -537,9 +566,27 @@ impl StreamingBody {
             };
             // Abandoning `frame()` at a timeout loses nothing: the future holds
             // no data, and a frame that was not returned stays in the body.
-            let until = budget.and_then(|budget| now.checked_add(budget));
-            let frame = match TOKIO_RUNTIME.block_on(await_io(until, body.frame())) {
-                Ok(frame) => frame,
+            let frame = match patience {
+                Patience::IdleTimeout => {
+                    let until = budget.and_then(|budget| now.checked_add(budget));
+                    TOKIO_RUNTIME.block_on(await_io(until, async { Some(body.frame().await) }))
+                }
+                Patience::Until(until) => TOKIO_RUNTIME.block_on(await_io(self.deadline, async {
+                    tokio::select! {
+                        biased;
+                        frame = body.frame() => Some(frame),
+                        // Let the connection task read what has arrived, so
+                        // that even a wait of zero finds it.
+                        () = async {
+                            turn_runtime().await;
+                            sleep_until(until).await;
+                        } => None,
+                    }
+                })),
+            };
+            let frame = match frame {
+                Ok(Some(frame)) => frame,
+                Ok(None) => return Err(Stalled::Idle),
                 Err(Failure::Interrupted) => return Err(Stalled::Interrupted),
                 Err(Failure::Timeout)
                     if !self
@@ -569,10 +616,7 @@ impl StreamingBody {
                 None => {
                     // EOF can be polled again. Leave the body open if an
                     // interruption wins, so its deadline remains effective.
-                    self.check_read().map_err(|failure| match failure {
-                        Failure::Interrupted => Stalled::Interrupted,
-                        failure => Stalled::Failed(failure),
-                    })?;
+                    self.check_read()?;
                     self.close(BodyState::Ended);
                     return Ok(None);
                 }
@@ -583,14 +627,21 @@ impl StreamingBody {
     /// The next non-empty chunk of at most `MAX_CHUNK_BYTES`, or `None` at the
     /// end of the body.
     fn read_chunk(&mut self) -> Result<Option<bytes::Bytes>, Failure> {
+        self.next_chunk(Patience::IdleTimeout)
+            .map_err(|stalled| match stalled {
+                Stalled::Interrupted => Failure::Interrupted,
+                Stalled::Idle => Failure::Timeout,
+                Stalled::Failed(failure) => failure,
+            })
+    }
+
+    /// `read_chunk` with a limit of its own, whose passing is `Stalled::Idle`.
+    fn next_chunk(&mut self, patience: Patience) -> Result<Option<bytes::Bytes>, Stalled> {
         self.check_read()?;
         if self.pending.is_empty() {
-            match self.next_frame() {
-                Ok(Some(frame)) => self.pending.extend_from_slice(&frame),
-                Ok(None) => return Ok(None),
-                Err(Stalled::Interrupted) => return Err(Failure::Interrupted),
-                Err(Stalled::Idle) => return Err(Failure::Timeout),
-                Err(Stalled::Failed(failure)) => return Err(failure),
+            match self.next_frame(patience)? {
+                Some(frame) => self.pending.extend_from_slice(&frame),
+                None => return Ok(None),
             }
         }
         self.check_read()?;
@@ -609,7 +660,7 @@ impl StreamingBody {
             if self.pending.len() as u64 > max {
                 return Err(ReadToEndErr::LimitExceeded);
             }
-            match self.next_frame() {
+            match self.next_frame(Patience::IdleTimeout) {
                 Ok(Some(frame)) => self.pending.extend_from_slice(&frame),
                 Ok(None) => {
                     self.check_read().map_err(ReadToEndErr::Failed)?;
@@ -902,12 +953,12 @@ fn read_body_failed(failure: &Failure, roc_host: &RocHost) -> HostHttpReadBodyRe
 #[no_mangle]
 pub unsafe extern "C" fn hosted_http_read_body(
     handle: *mut u64,
-    amount: ChunkOrToEnd,
+    amount: ChunkOrChunkWithinOrToEnd,
 ) -> HostHttpReadBodyResult {
     let roc_host = roc_host();
     let body = unsafe { resources::resource_ref::<StreamingBody>(handle) };
     let result = match amount.tag {
-        ChunkOrToEndTag::Chunk => match body.read_chunk() {
+        ChunkOrChunkWithinOrToEndTag::Chunk => match body.read_chunk() {
             Ok(Some(chunk)) => read_body_ok(&chunk, roc_host),
             Ok(None) => read_body_err(HostHttpReadBodyErr {
                 payload: HostHttpReadBodyErrPayload { end_of_body: [] },
@@ -915,16 +966,35 @@ pub unsafe extern "C" fn hosted_http_read_body(
             }),
             Err(failure) => read_body_failed(&failure, roc_host),
         },
-        ChunkOrToEndTag::ToEnd => match body.read_to_end(unsafe { *amount.payload.to_end }) {
-            Ok(rest) => read_body_ok(&rest, roc_host),
-            Err(ReadToEndErr::LimitExceeded) => read_body_err(HostHttpReadBodyErr {
-                payload: HostHttpReadBodyErrPayload {
-                    read_limit_exceeded: [],
-                },
-                tag: HostHttpReadBodyErrTag::ReadLimitExceeded,
-            }),
-            Err(ReadToEndErr::Failed(failure)) => read_body_failed(&failure, roc_host),
-        },
+        ChunkOrChunkWithinOrToEndTag::ChunkWithin => {
+            let wait = Duration::from_nanos(unsafe { *amount.payload.chunk_within });
+            // A wait too long for the clock to represent never expires.
+            match body.next_chunk(Patience::Until(Instant::now().checked_add(wait))) {
+                Ok(Some(chunk)) => read_body_ok(&chunk, roc_host),
+                Ok(None) => read_body_err(HostHttpReadBodyErr {
+                    payload: HostHttpReadBodyErrPayload { end_of_body: [] },
+                    tag: HostHttpReadBodyErrTag::EndOfBody,
+                }),
+                Err(Stalled::Idle) => read_body_err(HostHttpReadBodyErr {
+                    payload: HostHttpReadBodyErrPayload { not_ready: [] },
+                    tag: HostHttpReadBodyErrTag::NotReady,
+                }),
+                Err(Stalled::Interrupted) => read_body_failed(&Failure::Interrupted, roc_host),
+                Err(Stalled::Failed(failure)) => read_body_failed(&failure, roc_host),
+            }
+        }
+        ChunkOrChunkWithinOrToEndTag::ToEnd => {
+            match body.read_to_end(unsafe { *amount.payload.to_end }) {
+                Ok(rest) => read_body_ok(&rest, roc_host),
+                Err(ReadToEndErr::LimitExceeded) => read_body_err(HostHttpReadBodyErr {
+                    payload: HostHttpReadBodyErrPayload {
+                        read_limit_exceeded: [],
+                    },
+                    tag: HostHttpReadBodyErrTag::ReadLimitExceeded,
+                }),
+                Err(ReadToEndErr::Failed(failure)) => read_body_failed(&failure, roc_host),
+            }
+        }
     };
     // Only now, outside `block_on`: this may be the last reference.
     resources::release(handle, roc_host);
@@ -935,23 +1005,38 @@ pub unsafe extern "C" fn hosted_http_read_body(
 // Pending responses
 //
 // `Http.start!` sends a request from a task on `TOKIO_RUNTIME` and returns at
-// once, leaving the task behind a `Resource.HttpPending` handle. The runtime
-// has no thread of its own (see `TOKIO_RUNTIME`), so the task only runs while
-// a hosted call is inside `block_on`: any HTTP call, body read or wait.
-// Between those calls the kernel's socket buffers hold what arrives. A wait
-// that gives up keeps the task. Closing or dropping the handle aborts it and
-// turns the runtime so that its connection closes, as `StreamingBody::close`
-// does.
+// once, leaving the task behind a `Resource.HttpPending` handle. The thread
+// that `drive_in_background` starts runs it while the app does other work. A
+// wait that gives up keeps the task. Closing or dropping the handle aborts it,
+// which closes its connection.
 //
 // The task notes when the head arrived, and the head is judged by that time,
-// not by when a wait comes for it: a head that came in time during another
-// HTTP call is not lost to a timeout while the app does other work.
+// not by when a wait comes for it: a head that came in time is not lost to a
+// timeout while the app does other work.
 //
 // Redirects are decided in Roc. To follow one, Roc replaces the request behind
 // the same handle, and the host records the status and `Location` that led
 // there. Each wait that returns a head returns that list too, so that Roc can
 // rebuild the hop it is on.
 // ----------------------------------------------------------------------------
+
+/// Keep `TOKIO_RUNTIME` running from a thread of its own, started once. Without
+/// it a request would not even be sent before the app's next HTTP call unless
+/// it could connect at once. Like the process service's, the thread is never
+/// joined: it holds no Roc values, and the process ends it.
+fn drive_in_background() -> Result<(), Failure> {
+    static DRIVER: OnceLock<Result<(), String>> = OnceLock::new();
+    DRIVER
+        .get_or_init(|| {
+            std::thread::Builder::new()
+                .name("basic-cli-http".into())
+                .spawn(|| TOKIO_RUNTIME.block_on(std::future::pending::<()>()))
+                .map(drop)
+                .map_err(|error| error.to_string())
+        })
+        .clone()
+        .map_err(Failure::Other)
+}
 
 type SendResult = Result<hyper::Response<hyper::body::Incoming>, Failure>;
 
@@ -1003,25 +1088,6 @@ enum PendingErr {
     Failed(Failure),
 }
 
-/// Let the caller's own limit of a wait pass, after a few turns of the
-/// runtime. The `select!` it is raced in polls the request first. Without the
-/// turns, a limit that has passed would end the wait after the first turn:
-/// that turn reads what has arrived on the socket and wakes the tasks that
-/// handle it, but `block_on` polls this future again before it runs them. The
-/// turns let those tasks run, so that even a wait whose limit has passed
-/// returns a head that is already on the socket. (`sleep_until` rounds up to
-/// the next millisecond, which hides this for a limit that has only just
-/// passed, but not for one that passed a millisecond or more ago.)
-async fn give_up_at(until: Option<Instant>) {
-    for _ in 0..SETTLE_TURNS {
-        tokio::task::yield_now().await;
-    }
-    match until {
-        Some(until) => tokio::time::sleep_until(tokio::time::Instant::from_std(until)).await,
-        None => std::future::pending::<()>().await,
-    }
-}
-
 impl PendingResponse {
     fn new(
         idle_timeout: Option<Duration>,
@@ -1063,6 +1129,7 @@ impl PendingResponse {
         let now = Instant::now();
         let budget =
             wait_budget(self.idle_timeout, self.deadline, now).map_err(|()| Failure::Timeout)?;
+        drive_in_background()?;
         self.head_until = budget.and_then(|budget| now.checked_add(budget));
         let task = TOKIO_RUNTIME.spawn(async move {
             let sent = streaming_client(config).request(request).await;
@@ -1071,8 +1138,6 @@ impl PendingResponse {
                 sent.map_err(|error| client_failure(&error, &host)),
             )
         });
-        // Put the request on its way (connect, write what fits) without waiting.
-        settle();
         Ok(task)
     }
 
@@ -1107,7 +1172,7 @@ impl PendingResponse {
                     tokio::select! {
                         biased;
                         sent = task => Some(sent),
-                        () = give_up_at(until) => None,
+                        () = sleep_until(until) => None,
                     }
                 }))
             };
@@ -1931,6 +1996,71 @@ mod tests {
         server.join().unwrap();
     }
 
+    fn within(wait: Duration) -> Patience {
+        Patience::Until(Instant::now().checked_add(wait))
+    }
+
+    #[test]
+    fn a_bounded_read_gives_up_without_failing() {
+        let (resume_tx, resume_rx) = mpsc::channel::<()>();
+        let (uri, server) = local_server(move |mut stream| {
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nhello")
+                .unwrap();
+            resume_rx.recv().unwrap();
+            stream.write_all(b"world").unwrap();
+        });
+        let (_, mut stream) = open_stream(&uri, 0, Some(IDLE)).unwrap();
+        let long = Duration::from_secs(10);
+        assert_eq!(
+            &stream.next_chunk(within(long)).unwrap().unwrap()[..],
+            b"hello"
+        );
+        // The wait takes the place of the idle timeout, shorter or longer.
+        for wait in [Duration::ZERO, IDLE / 5, IDLE * 2] {
+            let started = Instant::now();
+            assert_eq!(stream.next_chunk(within(wait)), Err(Stalled::Idle));
+            assert!(started.elapsed() >= wait);
+            assert!(matches!(stream.state, BodyState::Open(_)));
+        }
+        // Other reads keep the idle timeout.
+        assert_eq!(stream.read_chunk(), Err(Failure::Timeout));
+
+        resume_tx.send(()).unwrap();
+        assert_eq!(
+            &stream.next_chunk(within(long)).unwrap().unwrap()[..],
+            b"world"
+        );
+        assert_eq!(stream.next_chunk(within(long)), Ok(None));
+        assert_eq!(stream.next_chunk(within(Duration::ZERO)), Ok(None));
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn the_deadline_ends_a_bounded_read_for_good() {
+        let (uri, server) = local_server(|mut stream| {
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nhello")
+                .unwrap();
+            assert!(peer_closed(&mut stream));
+        });
+        let (_, mut stream) = open_stream(&uri, 600, None).unwrap();
+        let long = Duration::from_secs(10);
+        assert_eq!(
+            &stream.next_chunk(within(long)).unwrap().unwrap()[..],
+            b"hello"
+        );
+        let started = Instant::now();
+        for _ in 0..2 {
+            assert_eq!(
+                stream.next_chunk(within(long)),
+                Err(Stalled::Failed(Failure::Timeout))
+            );
+        }
+        assert!(started.elapsed() < Duration::from_secs(5));
+        server.join().unwrap();
+    }
+
     #[test]
     fn read_to_end_keeps_collected_bytes_across_an_idle_timeout() {
         let (resume_tx, resume_rx) = mpsc::channel::<()>();
@@ -2359,10 +2489,8 @@ mod tests {
         Some(Instant::now() + Duration::from_secs(seconds))
     }
 
-    /// Wait without waiting until the head is there. Tests run in parallel and
-    /// share one runtime, which only the thread inside `block_on` turns, so one
-    /// attempt may not reach the task. (A single thread, as in a Roc app, does
-    /// on the first; tests/http-in-flight.roc checks that.)
+    /// Wait without waiting until the head is there. The task gets a head a
+    /// moment after the server has written it.
     fn zero_waits_until_ready(pending: &mut PendingResponse) -> (StreamingHead, *mut u64) {
         for _ in 0..100 {
             match pending.wait(Some(Instant::now())) {
@@ -2426,9 +2554,7 @@ mod tests {
             thread::sleep(Duration::from_millis(300));
         });
         let mut pending = start_get(&uri, None, None);
-        // The answer is in the socket, though nothing has read it yet.
         written_rx.recv_timeout(Duration::from_secs(10)).unwrap();
-        // A wait that does not wait still turns the runtime, so this finds it.
         let (head, body) = zero_waits_until_ready(&mut pending);
         assert_eq!(head.status, 204);
         crate::resources::release(body, &crate::resources::make_host());
@@ -2443,9 +2569,7 @@ mod tests {
             sent_tx.send(()).unwrap();
             let _ = peer_closed(&mut stream);
         });
-        // The request reaches the server although the app makes no HTTP call
-        // after `start`; here, only the test thread could have turned the
-        // runtime, and it waits for the server instead.
+        // The request reaches the server although no HTTP call follows `start`.
         let pending = start_get(&uri, None, None);
         assert_eq!(sent_rx.recv_timeout(Duration::from_secs(10)), Ok(()));
         drop(pending);
@@ -2453,7 +2577,7 @@ mod tests {
     }
 
     #[test]
-    fn other_http_calls_drive_and_do_not_block_a_pending_request() {
+    fn other_http_calls_do_not_block_a_pending_request() {
         let host = crate::resources::make_host();
         let (release_tx, release_rx) = mpsc::channel::<()>();
         let (written_tx, written_rx) = mpsc::channel::<()>();
@@ -2484,15 +2608,9 @@ mod tests {
         server_c.join().unwrap();
         assert!(matches!(slow.state, PendingState::Sending(_)));
 
-        // The held request goes on while the app is in other HTTP calls, so a
-        // wait that does not wait finds it ready.
+        // The held request is still answered.
         release_tx.send(()).unwrap();
         written_rx.recv_timeout(Duration::from_secs(10)).unwrap();
-        let (uri_d, server_d) = local_server(|mut stream| stream.write_all(OK_HELLO).unwrap());
-        let result = get(&uri_d, 5_000, &host);
-        assert!(result.tag == HttpResultTag::Ok);
-        unsafe { result.decref(&host) };
-        server_d.join().unwrap();
         let (head, body) = zero_waits_until_ready(&mut slow);
         assert_eq!(head.status, 200);
         assert_eq!(&read_all(body)[..], b"hello");
@@ -2681,14 +2799,10 @@ mod tests {
         let mut pending = start_get(&uri, Some(Duration::from_secs(1)), None);
         let head_until = pending.head_until.unwrap();
         written_rx.recv_timeout(Duration::from_secs(10)).unwrap();
-        // Other HTTP calls turn the runtime, and the task reads the head.
+        // The task reads the head in the background, without any HTTP call.
         while !matches!(&pending.state, PendingState::Sending(task) if task.is_finished()) {
             assert!(Instant::now() < head_until, "the head was not read in time");
-            let (other_uri, other) = local_server(|mut stream| stream.write_all(OK_HELLO).unwrap());
-            let result = get(&other_uri, 5_000, &host);
-            assert!(result.tag == HttpResultTag::Ok);
-            unsafe { result.decref(&host) };
-            other.join().unwrap();
+            thread::sleep(Duration::from_millis(5));
         }
         // The app does other work until the idle timeout has passed, and
         // only then waits.
@@ -2988,6 +3102,45 @@ mod tests {
 
         let (head, _) = https_get("localhost", &Trust::DangerAcceptInvalidCerts).unwrap();
         assert_eq!(head.status, 200);
+    }
+
+    #[test]
+    fn a_pending_request_uses_the_requested_trust() {
+        let start = |port, trust| {
+            let mut pending = PendingResponse::new(None, None, trust);
+            pending.send(Ok(https_request("localhost", port)));
+            pending
+        };
+        let wait = |pending: &mut PendingResponse| {
+            pending.wait(Some(Instant::now() + Duration::from_secs(10)))
+        };
+        let (port, server) = https_server("localhost");
+        let mut pending = start(port, Trust::AddPem(LOCALHOST_PEM.to_vec()));
+        let Ok(Waited::Ready(head, body)) = wait(&mut pending) else {
+            panic!("the added root was not trusted");
+        };
+        assert_eq!(head.status, 200);
+        crate::resources::release(body, &crate::resources::make_host());
+        server.join().unwrap();
+
+        let (port, server) = https_server("localhost");
+        match wait(&mut start(port, Trust::Default)).err() {
+            Some(PendingErr::Failed(Failure::Tls { host, reason, .. })) => {
+                assert_eq!(
+                    (host.as_str(), reason),
+                    ("localhost", Reason::UnknownIssuer)
+                )
+            }
+            other => panic!("expected a TLS failure, got {other:?}"),
+        }
+        server.join().unwrap();
+
+        // Unusable roots are found before anything is sent.
+        let mut pending = start(1, Trust::AddPem(b"not a certificate".to_vec()));
+        assert!(matches!(
+            pending.wait(None),
+            Err(PendingErr::Failed(Failure::BadPem(_)))
+        ));
     }
 
     #[test]

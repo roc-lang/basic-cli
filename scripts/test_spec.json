@@ -377,7 +377,7 @@
           "name": "connection-refused",
           "live_handles": 0,
           "exit_code": 1,
-          "contains": ["CommitFailed(HttpErr(Other("]
+          "contains": ["Failed(HttpErr(Other("]
         }
       ]
     },
@@ -983,7 +983,7 @@
           "timeout": 20,
           "temp_cwd": true,
           "live_handles": 0,
-          "stdout_contains": ["start! returns at once: ok\nthe timeout counts from start!: ok\na response that arrived in time is kept: ok\n"],
+          "stdout_contains": ["start! returns at once: ok\nprogress without an HTTP call: ok\nthe timeout counts from start!: ok\na response that arrived in time is kept: ok\n"],
           "valgrind": false
         },
         {
@@ -1053,6 +1053,16 @@
           "temp_cwd": true,
           "live_handles": 0,
           "stdout_contains": ["MaxBytes(1000): Err(ReadLimitExceeded(1000))\nMaxBytes(199_999): Err(ReadLimitExceeded(199999))\na chunk and the remainder: 200000 bytes, checksum 24995206\nthe remainder is the larger part: True\nafter the end: Ok([])\nMaxBytes(300_000) of 300,000: 300000 bytes, checksum 37494610\nNoLimit: 300000 bytes, equal: True\n"]
+        },
+        {
+          "name": "bounded-reads",
+          "args": ["read-within"],
+          "helper": "http",
+          "timeout": 20,
+          "temp_cwd": true,
+          "live_handles": 0,
+          "stdout_contains": ["first: \"one,\"\nno wait: NotReady\nshort wait: NotReady\narrived meanwhile: \"two\"\nthen: EndOfInput\n"],
+          "valgrind": false
         },
         {
           "name": "idle-timeout-then-continue",

@@ -101,6 +101,16 @@ class Bodies(unittest.TestCase):
         self.assertIsNone(oracle.check_body(route, "chunks", ["Ok([97])", "Err(HttpErr(Timeout))", "end"], "HttpErr(Timeout)"))
         self.assertIsNotNone(oracle.check_body(route, "chunks", ["Ok([97])", "end"], None))
 
+    def test_a_bounded_read_has_no_idle_timeout(self):
+        route = dict(self.route("length"), stall={"at": 1, "ms": oracle.LONG_STALL_MS})
+        head = ["status 200", "length Known(3)", f"headers {list(b'X-Oracle: f')}"]
+        for mode, last in [("chunks", "Err(HttpErr(Timeout))"), ("within", "Ok([98, 99])"),
+                           ("start-within", "Ok([98, 99])")]:
+            case = scenario({"/s/h0": route}, mode=mode)
+            case["request"]["idle"] = str(oracle.IDLE_MS)
+            lines = head + ["Ok([97])", last, "end"]
+            self.assertIsNone(oracle.check_result(case, oracle.model(case), lines, False), mode)
+
     def test_parse(self):
         self.assertEqual(oracle.parse('Err(HttpErr(Other([99, 108])))'), ("err", "HttpErr(Other)"))
         self.assertEqual(oracle.parse("Ok([])"), ("ok", b""))

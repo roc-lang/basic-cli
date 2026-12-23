@@ -31,9 +31,9 @@ main! = |_args| {
 	# response that is still to come.
 	commit = Http.start!(commit_request, { idle_timeout: NoTimeout }) ? |err| CommitFailed(err)
 
-	# Each `wait_within!` waits up to half a second for the commit. While it
-	# waits it also moves the commit along, so the loop needs no `Sleep`. When
-	# the commit has not finished by then, ask for its progress and wait again.
+	# Each `wait_within!` waits up to half a second for the commit, so the loop
+	# needs no `Sleep`. When the commit has not finished by then, ask for its
+	# progress and wait again.
 	var $progress_checks = 0.U64
 	while True {
 		match commit.wait_within!(Duration.millis(500)) {

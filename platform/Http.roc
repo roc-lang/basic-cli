@@ -294,11 +294,49 @@ Http :: [].{
 								Ok(bytes) => Ok((Ok(bytes), Reading(current)))
 								Err(EndOfBody) => Err(NoMore)
 								Err(HttpErr(err)) => Ok((Err(transport_error(err)), Finished))
-								# Only a read to the end has a limit to exceed.
-								Err(ReadLimitExceeded) => Ok((Err(HttpErr(Other("the host limited a chunk read".to_utf8()))), Finished))
+								# Only a read to the end has a limit to exceed, and only
+								# `read_within!` can be told that nothing is ready.
+								Err(ReadLimitExceeded) | Err(NotReady) => Ok((Err(HttpErr(Other("the host limited a chunk read".to_utf8()))), Finished))
 							}
 					},
 			)
+
+		## Read the next chunk of the body, waiting up to `wait` for it:
+		## `Ready(bytes)` with 1 byte to 64 KiB, or `NotReady` if nothing arrived
+		## in time, which leaves the response as it was. At the end of the body,
+		## returns `Err(EndOfInput)`.
+		##
+		## Use this instead of [StreamingResponse.chunks] to do other work while a
+		## server sends its body bit by bit, such as a stream of server-sent
+		## events. `Duration.zero` returns only what the host has already received.
+		##
+		## `wait` replaces the `idle_timeout` for this call, so a server that has
+		## gone silent is only ever `NotReady`. The `Request` timeout still
+		## applies: once it expires, this and every later read returns
+		## `Err(HttpErr(Timeout))`.
+		##
+		## ```roc
+		## match response.read_within!(Duration.millis(50)) {
+		##     Ok(Ready(bytes)) => Stdout.write_bytes!(bytes)?
+		##     Ok(NotReady) => redraw!()?
+		##     Err(EndOfInput) => break
+		##     Err(err) => { return Err(err) }
+		## }
+		## ```
+		read_within! : StreamingResponse, Duration => Try([Ready(List(U8)), NotReady], [EndOfInput, Interrupted, HttpErr(TransportErr)])
+		read_within! = |response, wait|
+			match Host.http_read_body!(response.host, ChunkWithin(wait.to_nanos())) {
+				Ok(bytes) => Ok(Ready(bytes))
+				Err(NotReady) => Ok(NotReady)
+				Err(EndOfBody) => Err(EndOfInput)
+				Err(HttpErr(err)) =>
+					match transport_error(err) {
+						Interrupted => Err(Interrupted)
+						HttpErr(failure) => Err(HttpErr(failure))
+					}
+				# Only a read to the end has a limit to exceed.
+				Err(ReadLimitExceeded) => Err(HttpErr(Other("the host limited a chunk read".to_utf8())))
+			}
 
 		## Read the rest of the body: everything [StreamingResponse.chunks] and
 		## earlier reads have not returned. At the end of the body, returns `Ok([])`.
@@ -326,6 +364,8 @@ Http :: [].{
 				Err(HttpErr(err)) => Err(transport_error(err))
 				# A read to the end returns an empty remainder instead.
 				Err(EndOfBody) => Ok([])
+				# Only `read_within!` can be told that nothing is ready.
+				Err(NotReady) => Err(HttpErr(Other("the host cut a read to the end short".to_utf8())))
 			}
 		}
 	}
@@ -343,20 +383,11 @@ Http :: [].{
 	## by the waits. `start!` does not wait, so a pending signal does not
 	## stop it.
 	##
-	## **When a request makes progress.** basic-cli runs no background
-	## thread. A pending request is sent, and its response received, only
-	## while the app is inside an HTTP call: `start!` itself, [Http.send!] and
-	## the functions built on it, [Http.send_streaming!], a body read, and
-	## above all [PendingResponse.wait_within!] and [PendingResponse.wait!]. In
-	## between, for example during `Sleep.millis!`, a command or file I/O,
-	## the operating system buffers what arrives, up to a limit. A request
-	## with a large body, or a server that sends a lot before its status
-	## line, can stall until the next such call. Wait with
-	## [PendingResponse.wait_within!] instead of sleeping to keep requests
-	## moving.
+	## The host sends the request and receives the response in the background,
+	## whatever the app does in the meantime. Only a redirect waits for the
+	## app: the next hop is sent by the wait that finds the redirect.
 	##
-	## Both timeouts count from `start!`, also while the request is not
-	## making progress. The timeout of the `Request` stays the deadline for
+	## Both timeouts count from `start!`. The timeout of the `Request` stays the deadline for
 	## the whole exchange, across redirects and the body. `idle_timeout`
 	## bounds the time each hop has for its status and headers, counted from
 	## `start!` or from the redirect that led to the hop, and then each wait
@@ -415,10 +446,8 @@ Http :: [].{
 		## `Duration.zero` returns at once, with a response whose status and
 		## headers the host has already received. A redirect that has arrived
 		## then only starts the next hop, so the result is `NotReady` until
-		## the response to that hop has arrived too. A wait also moves every
-		## other pending request along (see [Http.start!]), so a loop of
-		## `wait_within!` calls needs no separate sleep. Redirects whose
-		## response arrives during a longer wait are followed within it.
+		## the response to that hop has arrived too. Redirects whose response
+		## arrives during a longer wait are followed within it.
 		##
 		## Either timeout of the request expiring is `Err(HttpErr(Timeout))`,
 		## and every later wait returns it again. A caught pending signal is

@@ -165,10 +165,12 @@ Host :: [].{
 	# `http_send_streaming!` returns once the status and headers have arrived;
 	# the second argument is the idle timeout in nanoseconds. `http_read_body!`
 	# reads from the one cursor the response's streams share: `Chunk` is the
-	# next non-empty chunk of at most 64 KiB, `ToEnd(max)` is everything unread,
-	# or `ReadLimitExceeded` once more than `max` bytes of it have arrived.
+	# next non-empty chunk of at most 64 KiB; `ChunkWithin(nanos)` waits for it
+	# that long instead of the idle timeout, then gives `NotReady`; `ToEnd(max)`
+	# is everything unread, or `ReadLimitExceeded` once more than `max` bytes of
+	# it have arrived.
 	http_send_streaming! : InternalHttp.RequestToAndFromHost, [NoTimeout, After(U64)], [NoTimeout, At(U64)], Tls.Trust => Try(InternalHttp.StreamingResponseFromHost, InternalHttp.TransportErr)
-	http_read_body! : Resource.HttpResponse, [Chunk, ToEnd(U64)] => Try(List(U8), [EndOfBody, ReadLimitExceeded, HttpErr(InternalHttp.TransportErr)])
+	http_read_body! : Resource.HttpResponse, [Chunk, ChunkWithin(U64), ToEnd(U64)] => Try(List(U8), [EndOfBody, NotReady, ReadLimitExceeded, HttpErr(InternalHttp.TransportErr)])
 	signal_catch! : List([Interrupt, Terminate(System.Unix), User1(System.Unix), User2(System.Unix), WindowResize(System.Unix)]) => Try({}, [SignalErr(IOErr)])
 	signal_poll! : () => List([Interrupt, Terminate, User1, User2, WindowResize])
 	signal_interrupted_exit_code! : () => I32
@@ -190,9 +192,8 @@ Host :: [].{
 	unix_socket_accept! : Resource.UnixSocketListener, [NoTimeout, After(U64)] => Try(Resource.UnixSocketConnection, [Closed, UnixSocketErr(IOErr)])
 	unix_socket_listener_close! : Resource.UnixSocketListener => Try({}, [UnixSocketErr(IOErr)])
 
-	# `http_start!` sends a request from a task on the HTTP runtime and returns
-	# at once; the task runs only while a hosted HTTP call or wait is inside the
-	# runtime. Every failure of the request, including one to build it, is
+	# `http_start!` sends a request from a task on the HTTP runtime, which a
+	# background thread keeps running, and returns at once. Every failure of the request, including one to build it, is
 	# reported by `http_pending_wait!`; the error here means that no handle
 	# could be made. `http_pending_wait!` gives up at the `At` instant (the
 	# `monotonic_now!` clock) with `NotReady`, which keeps the request. Once the

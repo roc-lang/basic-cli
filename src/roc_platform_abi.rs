@@ -12217,7 +12217,7 @@ pub enum HostHttpReadBodyResultTag {
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub union HostHttpReadBodyResultPayload {
-    pub err: core::mem::ManuallyDrop<EndOfBodyOrHttpErrOrReadLimitExceeded>,
+    pub err: core::mem::ManuallyDrop<EndOfBodyOrHttpErrOrNotReadyOrReadLimitExceeded>,
     pub ok: core::mem::ManuallyDrop<RocListWith<u8, false>>,
 }
 
@@ -12251,8 +12251,8 @@ impl HostHttpReadBodyResult {
     /// # Safety
     /// `self.tag` must be `HostHttpReadBodyResultTag::Err` and the payload must still be initialized.
     #[cfg(target_pointer_width = "32")]
-    pub unsafe fn borrow_payload_err_unchecked(&self) -> &EndOfBodyOrHttpErrOrReadLimitExceeded {
-        unsafe { &*(self.payload.as_ptr() as *const EndOfBodyOrHttpErrOrReadLimitExceeded) }
+    pub unsafe fn borrow_payload_err_unchecked(&self) -> &EndOfBodyOrHttpErrOrNotReadyOrReadLimitExceeded {
+        unsafe { &*(self.payload.as_ptr() as *const EndOfBodyOrHttpErrOrNotReadyOrReadLimitExceeded) }
     }
 
     /// Borrow the `Err` payload without creating another owner.
@@ -12260,8 +12260,8 @@ impl HostHttpReadBodyResult {
     /// # Safety
     /// `self.tag` must be `HostHttpReadBodyResultTag::Err` and the payload must still be initialized.
     #[cfg(not(target_pointer_width = "32"))]
-    pub unsafe fn borrow_payload_err_unchecked(&self) -> &EndOfBodyOrHttpErrOrReadLimitExceeded {
-        unsafe { &*(&self.payload.err as *const core::mem::ManuallyDrop<EndOfBodyOrHttpErrOrReadLimitExceeded> as *const EndOfBodyOrHttpErrOrReadLimitExceeded) }
+    pub unsafe fn borrow_payload_err_unchecked(&self) -> &EndOfBodyOrHttpErrOrNotReadyOrReadLimitExceeded {
+        unsafe { &*(&self.payload.err as *const core::mem::ManuallyDrop<EndOfBodyOrHttpErrOrNotReadyOrReadLimitExceeded> as *const EndOfBodyOrHttpErrOrNotReadyOrReadLimitExceeded) }
     }
 
     /// Move the `Err` payload out of one owned tag-union shell.
@@ -12269,8 +12269,8 @@ impl HostHttpReadBodyResult {
     /// # Safety
     /// `self.tag` must be `HostHttpReadBodyResultTag::Err`. After this call, `self` is logically uninitialized and must not be read or destroyed.
     #[cfg(target_pointer_width = "32")]
-    pub unsafe fn take_payload_err_unchecked(&mut self) -> EndOfBodyOrHttpErrOrReadLimitExceeded {
-        unsafe { core::ptr::read(self.payload.as_ptr() as *const EndOfBodyOrHttpErrOrReadLimitExceeded) }
+    pub unsafe fn take_payload_err_unchecked(&mut self) -> EndOfBodyOrHttpErrOrNotReadyOrReadLimitExceeded {
+        unsafe { core::ptr::read(self.payload.as_ptr() as *const EndOfBodyOrHttpErrOrNotReadyOrReadLimitExceeded) }
     }
 
     /// Move the `Err` payload out of one owned tag-union shell.
@@ -12278,7 +12278,7 @@ impl HostHttpReadBodyResult {
     /// # Safety
     /// `self.tag` must be `HostHttpReadBodyResultTag::Err`. After this call, `self` is logically uninitialized and must not be read or destroyed.
     #[cfg(not(target_pointer_width = "32"))]
-    pub unsafe fn take_payload_err_unchecked(&mut self) -> EndOfBodyOrHttpErrOrReadLimitExceeded {
+    pub unsafe fn take_payload_err_unchecked(&mut self) -> EndOfBodyOrHttpErrOrNotReadyOrReadLimitExceeded {
         unsafe { core::mem::ManuallyDrop::take(&mut self.payload.err) }
     }
 
@@ -12333,52 +12333,54 @@ const _: () = assert!(core::mem::align_of::<HostHttpReadBodyResult>() == 4, "Hos
 #[cfg(target_pointer_width = "32")]
 const _: () = assert!(core::mem::offset_of!(HostHttpReadBodyResult, tag) == 36, "HostHttpReadBodyResult tag offset mismatch");
 
-/// Tag discriminant for EndOfBodyOrHttpErrOrReadLimitExceeded.
+/// Tag discriminant for EndOfBodyOrHttpErrOrNotReadyOrReadLimitExceeded.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EndOfBodyOrHttpErrOrReadLimitExceededTag {
+pub enum EndOfBodyOrHttpErrOrNotReadyOrReadLimitExceededTag {
     EndOfBody = 0,
     HttpErr = 1,
-    ReadLimitExceeded = 2,
+    NotReady = 2,
+    ReadLimitExceeded = 3,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub union EndOfBodyOrHttpErrOrReadLimitExceededPayload {
+pub union EndOfBodyOrHttpErrOrNotReadyOrReadLimitExceededPayload {
     pub end_of_body: [u8; 0],
     pub http_err: core::mem::ManuallyDrop<BadBodyOrBadPemOrInterruptedOrNetworkErrorOrOtherOrTimeoutOrTlsErr>,
+    pub not_ready: [u8; 0],
     pub read_limit_exceeded: [u8; 0],
 }
 
 #[cfg(target_pointer_width = "32")]
 #[repr(align(4))]
 #[derive(Clone, Copy)]
-pub struct EndOfBodyOrHttpErrOrReadLimitExceededPayloadAlignment;
+pub struct EndOfBodyOrHttpErrOrNotReadyOrReadLimitExceededPayloadAlignment;
 
-/// Tag union: EndOfBodyOrHttpErrOrReadLimitExceeded
+/// Tag union: EndOfBodyOrHttpErrOrNotReadyOrReadLimitExceeded
 #[cfg(target_pointer_width = "32")]
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct EndOfBodyOrHttpErrOrReadLimitExceeded {
-    pub _payload_alignment: [EndOfBodyOrHttpErrOrReadLimitExceededPayloadAlignment; 0],
+pub struct EndOfBodyOrHttpErrOrNotReadyOrReadLimitExceeded {
+    pub _payload_alignment: [EndOfBodyOrHttpErrOrNotReadyOrReadLimitExceededPayloadAlignment; 0],
     pub payload: [u8; 32],
-    pub tag: EndOfBodyOrHttpErrOrReadLimitExceededTag,
+    pub tag: EndOfBodyOrHttpErrOrNotReadyOrReadLimitExceededTag,
 }
 
-/// Tag union: EndOfBodyOrHttpErrOrReadLimitExceeded
+/// Tag union: EndOfBodyOrHttpErrOrNotReadyOrReadLimitExceeded
 #[cfg(not(target_pointer_width = "32"))]
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct EndOfBodyOrHttpErrOrReadLimitExceeded {
-    pub payload: EndOfBodyOrHttpErrOrReadLimitExceededPayload,
-    pub tag: EndOfBodyOrHttpErrOrReadLimitExceededTag,
+pub struct EndOfBodyOrHttpErrOrNotReadyOrReadLimitExceeded {
+    pub payload: EndOfBodyOrHttpErrOrNotReadyOrReadLimitExceededPayload,
+    pub tag: EndOfBodyOrHttpErrOrNotReadyOrReadLimitExceededTag,
 }
 
-impl EndOfBodyOrHttpErrOrReadLimitExceeded {
+impl EndOfBodyOrHttpErrOrNotReadyOrReadLimitExceeded {
     /// Borrow the `HttpErr` payload without creating another owner.
     ///
     /// # Safety
-    /// `self.tag` must be `EndOfBodyOrHttpErrOrReadLimitExceededTag::HttpErr` and the payload must still be initialized.
+    /// `self.tag` must be `EndOfBodyOrHttpErrOrNotReadyOrReadLimitExceededTag::HttpErr` and the payload must still be initialized.
     #[cfg(target_pointer_width = "32")]
     pub unsafe fn borrow_payload_http_err_unchecked(&self) -> &BadBodyOrBadPemOrInterruptedOrNetworkErrorOrOtherOrTimeoutOrTlsErr {
         unsafe { &*(self.payload.as_ptr() as *const BadBodyOrBadPemOrInterruptedOrNetworkErrorOrOtherOrTimeoutOrTlsErr) }
@@ -12387,7 +12389,7 @@ impl EndOfBodyOrHttpErrOrReadLimitExceeded {
     /// Borrow the `HttpErr` payload without creating another owner.
     ///
     /// # Safety
-    /// `self.tag` must be `EndOfBodyOrHttpErrOrReadLimitExceededTag::HttpErr` and the payload must still be initialized.
+    /// `self.tag` must be `EndOfBodyOrHttpErrOrNotReadyOrReadLimitExceededTag::HttpErr` and the payload must still be initialized.
     #[cfg(not(target_pointer_width = "32"))]
     pub unsafe fn borrow_payload_http_err_unchecked(&self) -> &BadBodyOrBadPemOrInterruptedOrNetworkErrorOrOtherOrTimeoutOrTlsErr {
         unsafe { &*(&self.payload.http_err as *const core::mem::ManuallyDrop<BadBodyOrBadPemOrInterruptedOrNetworkErrorOrOtherOrTimeoutOrTlsErr> as *const BadBodyOrBadPemOrInterruptedOrNetworkErrorOrOtherOrTimeoutOrTlsErr) }
@@ -12396,7 +12398,7 @@ impl EndOfBodyOrHttpErrOrReadLimitExceeded {
     /// Move the `HttpErr` payload out of one owned tag-union shell.
     ///
     /// # Safety
-    /// `self.tag` must be `EndOfBodyOrHttpErrOrReadLimitExceededTag::HttpErr`. After this call, `self` is logically uninitialized and must not be read or destroyed.
+    /// `self.tag` must be `EndOfBodyOrHttpErrOrNotReadyOrReadLimitExceededTag::HttpErr`. After this call, `self` is logically uninitialized and must not be read or destroyed.
     #[cfg(target_pointer_width = "32")]
     pub unsafe fn take_payload_http_err_unchecked(&mut self) -> BadBodyOrBadPemOrInterruptedOrNetworkErrorOrOtherOrTimeoutOrTlsErr {
         unsafe { core::ptr::read(self.payload.as_ptr() as *const BadBodyOrBadPemOrInterruptedOrNetworkErrorOrOtherOrTimeoutOrTlsErr) }
@@ -12405,7 +12407,7 @@ impl EndOfBodyOrHttpErrOrReadLimitExceeded {
     /// Move the `HttpErr` payload out of one owned tag-union shell.
     ///
     /// # Safety
-    /// `self.tag` must be `EndOfBodyOrHttpErrOrReadLimitExceededTag::HttpErr`. After this call, `self` is logically uninitialized and must not be read or destroyed.
+    /// `self.tag` must be `EndOfBodyOrHttpErrOrNotReadyOrReadLimitExceededTag::HttpErr`. After this call, `self` is logically uninitialized and must not be read or destroyed.
     #[cfg(not(target_pointer_width = "32"))]
     pub unsafe fn take_payload_http_err_unchecked(&mut self) -> BadBodyOrBadPemOrInterruptedOrNetworkErrorOrOtherOrTimeoutOrTlsErr {
         unsafe { core::mem::ManuallyDrop::take(&mut self.payload.http_err) }
@@ -12414,62 +12416,100 @@ impl EndOfBodyOrHttpErrOrReadLimitExceeded {
 }
 
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(core::mem::size_of::<EndOfBodyOrHttpErrOrReadLimitExceeded>() == 72, "EndOfBodyOrHttpErrOrReadLimitExceeded size mismatch");
+const _: () = assert!(core::mem::size_of::<EndOfBodyOrHttpErrOrNotReadyOrReadLimitExceeded>() == 72, "EndOfBodyOrHttpErrOrNotReadyOrReadLimitExceeded size mismatch");
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(core::mem::align_of::<EndOfBodyOrHttpErrOrReadLimitExceeded>() == 8, "EndOfBodyOrHttpErrOrReadLimitExceeded alignment mismatch");
+const _: () = assert!(core::mem::align_of::<EndOfBodyOrHttpErrOrNotReadyOrReadLimitExceeded>() == 8, "EndOfBodyOrHttpErrOrNotReadyOrReadLimitExceeded alignment mismatch");
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(core::mem::offset_of!(EndOfBodyOrHttpErrOrReadLimitExceeded, tag) == 64, "EndOfBodyOrHttpErrOrReadLimitExceeded tag offset mismatch");
+const _: () = assert!(core::mem::offset_of!(EndOfBodyOrHttpErrOrNotReadyOrReadLimitExceeded, tag) == 64, "EndOfBodyOrHttpErrOrNotReadyOrReadLimitExceeded tag offset mismatch");
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(core::mem::size_of::<EndOfBodyOrHttpErrOrReadLimitExceeded>() == 36, "EndOfBodyOrHttpErrOrReadLimitExceeded size mismatch");
+const _: () = assert!(core::mem::size_of::<EndOfBodyOrHttpErrOrNotReadyOrReadLimitExceeded>() == 36, "EndOfBodyOrHttpErrOrNotReadyOrReadLimitExceeded size mismatch");
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(core::mem::align_of::<EndOfBodyOrHttpErrOrReadLimitExceeded>() == 4, "EndOfBodyOrHttpErrOrReadLimitExceeded alignment mismatch");
+const _: () = assert!(core::mem::align_of::<EndOfBodyOrHttpErrOrNotReadyOrReadLimitExceeded>() == 4, "EndOfBodyOrHttpErrOrNotReadyOrReadLimitExceeded alignment mismatch");
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(core::mem::offset_of!(EndOfBodyOrHttpErrOrReadLimitExceeded, tag) == 32, "EndOfBodyOrHttpErrOrReadLimitExceeded tag offset mismatch");
+const _: () = assert!(core::mem::offset_of!(EndOfBodyOrHttpErrOrNotReadyOrReadLimitExceeded, tag) == 32, "EndOfBodyOrHttpErrOrNotReadyOrReadLimitExceeded tag offset mismatch");
 
-/// Tag discriminant for ChunkOrToEnd.
+/// Tag discriminant for ChunkOrChunkWithinOrToEnd.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ChunkOrToEndTag {
+pub enum ChunkOrChunkWithinOrToEndTag {
     Chunk = 0,
-    ToEnd = 1,
+    ChunkWithin = 1,
+    ToEnd = 2,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub union ChunkOrToEndPayload {
+pub union ChunkOrChunkWithinOrToEndPayload {
     pub chunk: [u8; 0],
+    pub chunk_within: core::mem::ManuallyDrop<u64>,
     pub to_end: core::mem::ManuallyDrop<u64>,
 }
 
 #[cfg(target_pointer_width = "32")]
 #[repr(align(8))]
 #[derive(Clone, Copy)]
-pub struct ChunkOrToEndPayloadAlignment;
+pub struct ChunkOrChunkWithinOrToEndPayloadAlignment;
 
-/// Tag union: ChunkOrToEnd
+/// Tag union: ChunkOrChunkWithinOrToEnd
 #[cfg(target_pointer_width = "32")]
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct ChunkOrToEnd {
-    pub _payload_alignment: [ChunkOrToEndPayloadAlignment; 0],
+pub struct ChunkOrChunkWithinOrToEnd {
+    pub _payload_alignment: [ChunkOrChunkWithinOrToEndPayloadAlignment; 0],
     pub payload: [u8; 8],
-    pub tag: ChunkOrToEndTag,
+    pub tag: ChunkOrChunkWithinOrToEndTag,
 }
 
-/// Tag union: ChunkOrToEnd
+/// Tag union: ChunkOrChunkWithinOrToEnd
 #[cfg(not(target_pointer_width = "32"))]
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct ChunkOrToEnd {
-    pub payload: ChunkOrToEndPayload,
-    pub tag: ChunkOrToEndTag,
+pub struct ChunkOrChunkWithinOrToEnd {
+    pub payload: ChunkOrChunkWithinOrToEndPayload,
+    pub tag: ChunkOrChunkWithinOrToEndTag,
 }
 
-impl ChunkOrToEnd {
+impl ChunkOrChunkWithinOrToEnd {
+    /// Borrow the `ChunkWithin` payload without creating another owner.
+    ///
+    /// # Safety
+    /// `self.tag` must be `ChunkOrChunkWithinOrToEndTag::ChunkWithin` and the payload must still be initialized.
+    #[cfg(target_pointer_width = "32")]
+    pub unsafe fn borrow_payload_chunk_within_unchecked(&self) -> &u64 {
+        unsafe { &*(self.payload.as_ptr() as *const u64) }
+    }
+
+    /// Borrow the `ChunkWithin` payload without creating another owner.
+    ///
+    /// # Safety
+    /// `self.tag` must be `ChunkOrChunkWithinOrToEndTag::ChunkWithin` and the payload must still be initialized.
+    #[cfg(not(target_pointer_width = "32"))]
+    pub unsafe fn borrow_payload_chunk_within_unchecked(&self) -> &u64 {
+        unsafe { &*(&self.payload.chunk_within as *const core::mem::ManuallyDrop<u64> as *const u64) }
+    }
+
+    /// Move the `ChunkWithin` payload out of one owned tag-union shell.
+    ///
+    /// # Safety
+    /// `self.tag` must be `ChunkOrChunkWithinOrToEndTag::ChunkWithin`. After this call, `self` is logically uninitialized and must not be read or destroyed.
+    #[cfg(target_pointer_width = "32")]
+    pub unsafe fn take_payload_chunk_within_unchecked(&mut self) -> u64 {
+        unsafe { core::ptr::read(self.payload.as_ptr() as *const u64) }
+    }
+
+    /// Move the `ChunkWithin` payload out of one owned tag-union shell.
+    ///
+    /// # Safety
+    /// `self.tag` must be `ChunkOrChunkWithinOrToEndTag::ChunkWithin`. After this call, `self` is logically uninitialized and must not be read or destroyed.
+    #[cfg(not(target_pointer_width = "32"))]
+    pub unsafe fn take_payload_chunk_within_unchecked(&mut self) -> u64 {
+        unsafe { core::mem::ManuallyDrop::take(&mut self.payload.chunk_within) }
+    }
+
     /// Borrow the `ToEnd` payload without creating another owner.
     ///
     /// # Safety
-    /// `self.tag` must be `ChunkOrToEndTag::ToEnd` and the payload must still be initialized.
+    /// `self.tag` must be `ChunkOrChunkWithinOrToEndTag::ToEnd` and the payload must still be initialized.
     #[cfg(target_pointer_width = "32")]
     pub unsafe fn borrow_payload_to_end_unchecked(&self) -> &u64 {
         unsafe { &*(self.payload.as_ptr() as *const u64) }
@@ -12478,7 +12518,7 @@ impl ChunkOrToEnd {
     /// Borrow the `ToEnd` payload without creating another owner.
     ///
     /// # Safety
-    /// `self.tag` must be `ChunkOrToEndTag::ToEnd` and the payload must still be initialized.
+    /// `self.tag` must be `ChunkOrChunkWithinOrToEndTag::ToEnd` and the payload must still be initialized.
     #[cfg(not(target_pointer_width = "32"))]
     pub unsafe fn borrow_payload_to_end_unchecked(&self) -> &u64 {
         unsafe { &*(&self.payload.to_end as *const core::mem::ManuallyDrop<u64> as *const u64) }
@@ -12487,7 +12527,7 @@ impl ChunkOrToEnd {
     /// Move the `ToEnd` payload out of one owned tag-union shell.
     ///
     /// # Safety
-    /// `self.tag` must be `ChunkOrToEndTag::ToEnd`. After this call, `self` is logically uninitialized and must not be read or destroyed.
+    /// `self.tag` must be `ChunkOrChunkWithinOrToEndTag::ToEnd`. After this call, `self` is logically uninitialized and must not be read or destroyed.
     #[cfg(target_pointer_width = "32")]
     pub unsafe fn take_payload_to_end_unchecked(&mut self) -> u64 {
         unsafe { core::ptr::read(self.payload.as_ptr() as *const u64) }
@@ -12496,7 +12536,7 @@ impl ChunkOrToEnd {
     /// Move the `ToEnd` payload out of one owned tag-union shell.
     ///
     /// # Safety
-    /// `self.tag` must be `ChunkOrToEndTag::ToEnd`. After this call, `self` is logically uninitialized and must not be read or destroyed.
+    /// `self.tag` must be `ChunkOrChunkWithinOrToEndTag::ToEnd`. After this call, `self` is logically uninitialized and must not be read or destroyed.
     #[cfg(not(target_pointer_width = "32"))]
     pub unsafe fn take_payload_to_end_unchecked(&mut self) -> u64 {
         unsafe { core::mem::ManuallyDrop::take(&mut self.payload.to_end) }
@@ -12505,17 +12545,17 @@ impl ChunkOrToEnd {
 }
 
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(core::mem::size_of::<ChunkOrToEnd>() == 16, "ChunkOrToEnd size mismatch");
+const _: () = assert!(core::mem::size_of::<ChunkOrChunkWithinOrToEnd>() == 16, "ChunkOrChunkWithinOrToEnd size mismatch");
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(core::mem::align_of::<ChunkOrToEnd>() == 8, "ChunkOrToEnd alignment mismatch");
+const _: () = assert!(core::mem::align_of::<ChunkOrChunkWithinOrToEnd>() == 8, "ChunkOrChunkWithinOrToEnd alignment mismatch");
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(core::mem::offset_of!(ChunkOrToEnd, tag) == 8, "ChunkOrToEnd tag offset mismatch");
+const _: () = assert!(core::mem::offset_of!(ChunkOrChunkWithinOrToEnd, tag) == 8, "ChunkOrChunkWithinOrToEnd tag offset mismatch");
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(core::mem::size_of::<ChunkOrToEnd>() == 16, "ChunkOrToEnd size mismatch");
+const _: () = assert!(core::mem::size_of::<ChunkOrChunkWithinOrToEnd>() == 16, "ChunkOrChunkWithinOrToEnd size mismatch");
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(core::mem::align_of::<ChunkOrToEnd>() == 8, "ChunkOrToEnd alignment mismatch");
+const _: () = assert!(core::mem::align_of::<ChunkOrChunkWithinOrToEnd>() == 8, "ChunkOrChunkWithinOrToEnd alignment mismatch");
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(core::mem::offset_of!(ChunkOrToEnd, tag) == 8, "ChunkOrToEnd tag offset mismatch");
+const _: () = assert!(core::mem::offset_of!(ChunkOrChunkWithinOrToEnd, tag) == 8, "ChunkOrChunkWithinOrToEnd tag offset mismatch");
 
 /// Tag discriminant for Try.
 #[repr(u8)]
@@ -15967,13 +16007,13 @@ pub struct HostHttpPendingWaitArgs {
 }
 
 /// Arguments for Host.http_read_body!
-/// Roc signature: Resource.Handle([HttpResponseKind]), [Chunk, ToEnd(U64)] => Try(List(U8), [EndOfBody, HttpErr([BadBody, BadPem(Str), Interrupted, NetworkError, Other(List(U8)), Timeout, TlsErr({ detail : Str, host : Str, reason : Tls.Reason })]), ReadLimitExceeded])
+/// Roc signature: Resource.Handle([HttpResponseKind]), [Chunk, ChunkWithin(U64), ToEnd(U64)] => Try(List(U8), [EndOfBody, HttpErr([BadBody, BadPem(Str), Interrupted, NetworkError, Other(List(U8)), Timeout, TlsErr({ detail : Str, host : Str, reason : Tls.Reason })]), NotReady, ReadLimitExceeded])
 /// Refcounted fields are owned by the hosted function.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct HostHttpReadBodyArgs {
     pub arg0: *mut u64,
-    pub arg1: ChunkOrToEnd,
+    pub arg1: ChunkOrChunkWithinOrToEnd,
 }
 
 /// Arguments for Host.http_send_request!
@@ -16768,17 +16808,17 @@ pub type NotReadyOrReadyReady = AnonStruct57b3856c59c615c8;
 pub type NotReadyOrReadyReadyResponse = AnonStruct60cbed700549ed13;
 pub type NotReadyOrReadyReadyResponseHeaders = AnonStruct77eaba63dfee299d;
 pub type NotReadyOrReadyReadyRedirects = AnonStruct453a8dc75d4311da;
-pub type HostHttpReadBodyErr = EndOfBodyOrHttpErrOrReadLimitExceeded;
-pub type HostHttpReadBodyErrPayload = EndOfBodyOrHttpErrOrReadLimitExceededPayload;
-pub type HostHttpReadBodyErrTag = EndOfBodyOrHttpErrOrReadLimitExceededTag;
+pub type HostHttpReadBodyErr = EndOfBodyOrHttpErrOrNotReadyOrReadLimitExceeded;
+pub type HostHttpReadBodyErrPayload = EndOfBodyOrHttpErrOrNotReadyOrReadLimitExceededPayload;
+pub type HostHttpReadBodyErrTag = EndOfBodyOrHttpErrOrNotReadyOrReadLimitExceededTag;
 pub type HostHttpReadBodyErrHttpErr = BadBodyOrBadPemOrInterruptedOrNetworkErrorOrOtherOrTimeoutOrTlsErr;
 pub type HostHttpReadBodyErrHttpErrPayload = BadBodyOrBadPemOrInterruptedOrNetworkErrorOrOtherOrTimeoutOrTlsErrPayload;
 pub type HostHttpReadBodyErrHttpErrTag = BadBodyOrBadPemOrInterruptedOrNetworkErrorOrOtherOrTimeoutOrTlsErrTag;
 pub type HostHttpReadBodyErrHttpErrTlsErr = AnonStruct72e076c125c9a394;
-pub type EndOfBodyOrHttpErrOrReadLimitExceededHttpErr = BadBodyOrBadPemOrInterruptedOrNetworkErrorOrOtherOrTimeoutOrTlsErr;
-pub type EndOfBodyOrHttpErrOrReadLimitExceededHttpErrPayload = BadBodyOrBadPemOrInterruptedOrNetworkErrorOrOtherOrTimeoutOrTlsErrPayload;
-pub type EndOfBodyOrHttpErrOrReadLimitExceededHttpErrTag = BadBodyOrBadPemOrInterruptedOrNetworkErrorOrOtherOrTimeoutOrTlsErrTag;
-pub type EndOfBodyOrHttpErrOrReadLimitExceededHttpErrTlsErr = AnonStruct72e076c125c9a394;
+pub type EndOfBodyOrHttpErrOrNotReadyOrReadLimitExceededHttpErr = BadBodyOrBadPemOrInterruptedOrNetworkErrorOrOtherOrTimeoutOrTlsErr;
+pub type EndOfBodyOrHttpErrOrNotReadyOrReadLimitExceededHttpErrPayload = BadBodyOrBadPemOrInterruptedOrNetworkErrorOrOtherOrTimeoutOrTlsErrPayload;
+pub type EndOfBodyOrHttpErrOrNotReadyOrReadLimitExceededHttpErrTag = BadBodyOrBadPemOrInterruptedOrNetworkErrorOrOtherOrTimeoutOrTlsErrTag;
+pub type EndOfBodyOrHttpErrOrNotReadyOrReadLimitExceededHttpErrTlsErr = AnonStruct72e076c125c9a394;
 pub type HostHttpSendRequestArg0 = AnonStruct8bbc5017d7a8cb36;
 pub type HostHttpSendRequestArg0Headers = AnonStruct77eaba63dfee299d;
 pub type HostHttpSendRequestErr = BadBodyOrBadPemOrInterruptedOrNetworkErrorOrOtherOrTimeoutOrTlsErr;
@@ -21972,7 +22012,7 @@ unsafe impl RocRelease<HostHttpReadBodyResult> for HostHttpReadBodyResultRelease
     }
 }
 
-impl EndOfBodyOrHttpErrOrReadLimitExceeded {
+impl EndOfBodyOrHttpErrOrNotReadyOrReadLimitExceeded {
     /// Recursively decrement Roc-owned payloads.
     ///
     /// # Safety
@@ -21981,12 +22021,13 @@ impl EndOfBodyOrHttpErrOrReadLimitExceeded {
         let mut value = self;
         let _ = roc_host;
         match value.tag {
-            EndOfBodyOrHttpErrOrReadLimitExceededTag::EndOfBody => {},
-            EndOfBodyOrHttpErrOrReadLimitExceededTag::HttpErr => {
+            EndOfBodyOrHttpErrOrNotReadyOrReadLimitExceededTag::EndOfBody => {},
+            EndOfBodyOrHttpErrOrNotReadyOrReadLimitExceededTag::HttpErr => {
                 let payload = unsafe { value.take_payload_http_err_unchecked() };
                 unsafe { payload.decref(roc_host); }
             },
-            EndOfBodyOrHttpErrOrReadLimitExceededTag::ReadLimitExceeded => {},
+            EndOfBodyOrHttpErrOrNotReadyOrReadLimitExceededTag::NotReady => {},
+            EndOfBodyOrHttpErrOrNotReadyOrReadLimitExceededTag::ReadLimitExceeded => {},
         }
     }
 
@@ -21999,25 +22040,26 @@ impl EndOfBodyOrHttpErrOrReadLimitExceeded {
         let value = self;
         let _ = amount;
         match value.tag {
-            EndOfBodyOrHttpErrOrReadLimitExceededTag::EndOfBody => {},
-            EndOfBodyOrHttpErrOrReadLimitExceededTag::HttpErr => {
+            EndOfBodyOrHttpErrOrNotReadyOrReadLimitExceededTag::EndOfBody => {},
+            EndOfBodyOrHttpErrOrNotReadyOrReadLimitExceededTag::HttpErr => {
                 let payload = unsafe { core::ptr::read(value.borrow_payload_http_err_unchecked()) };
                 unsafe { payload.incref(amount); }
             },
-            EndOfBodyOrHttpErrOrReadLimitExceededTag::ReadLimitExceeded => {},
+            EndOfBodyOrHttpErrOrNotReadyOrReadLimitExceededTag::NotReady => {},
+            EndOfBodyOrHttpErrOrNotReadyOrReadLimitExceededTag::ReadLimitExceeded => {},
         }
     }
 }
 
-pub struct EndOfBodyOrHttpErrOrReadLimitExceededRelease;
+pub struct EndOfBodyOrHttpErrOrNotReadyOrReadLimitExceededRelease;
 
-unsafe impl RocRelease<EndOfBodyOrHttpErrOrReadLimitExceeded> for EndOfBodyOrHttpErrOrReadLimitExceededRelease {
-    unsafe fn release(value: EndOfBodyOrHttpErrOrReadLimitExceeded, roc_host: &RocHost) {
+unsafe impl RocRelease<EndOfBodyOrHttpErrOrNotReadyOrReadLimitExceeded> for EndOfBodyOrHttpErrOrNotReadyOrReadLimitExceededRelease {
+    unsafe fn release(value: EndOfBodyOrHttpErrOrNotReadyOrReadLimitExceeded, roc_host: &RocHost) {
         unsafe { value.decref(roc_host); }
     }
 }
 
-impl ChunkOrToEnd {
+impl ChunkOrChunkWithinOrToEnd {
     /// Recursively decrement Roc-owned payloads.
     ///
     /// # Safety
@@ -22026,8 +22068,9 @@ impl ChunkOrToEnd {
         let value = self;
         let _ = roc_host;
         match value.tag {
-            ChunkOrToEndTag::Chunk => {},
-            ChunkOrToEndTag::ToEnd => {},
+            ChunkOrChunkWithinOrToEndTag::Chunk => {},
+            ChunkOrChunkWithinOrToEndTag::ChunkWithin => {},
+            ChunkOrChunkWithinOrToEndTag::ToEnd => {},
         }
     }
 
@@ -22040,16 +22083,17 @@ impl ChunkOrToEnd {
         let value = self;
         let _ = amount;
         match value.tag {
-            ChunkOrToEndTag::Chunk => {},
-            ChunkOrToEndTag::ToEnd => {},
+            ChunkOrChunkWithinOrToEndTag::Chunk => {},
+            ChunkOrChunkWithinOrToEndTag::ChunkWithin => {},
+            ChunkOrChunkWithinOrToEndTag::ToEnd => {},
         }
     }
 }
 
-pub struct ChunkOrToEndRelease;
+pub struct ChunkOrChunkWithinOrToEndRelease;
 
-unsafe impl RocRelease<ChunkOrToEnd> for ChunkOrToEndRelease {
-    unsafe fn release(value: ChunkOrToEnd, roc_host: &RocHost) {
+unsafe impl RocRelease<ChunkOrChunkWithinOrToEnd> for ChunkOrChunkWithinOrToEndRelease {
+    unsafe fn release(value: ChunkOrChunkWithinOrToEnd, roc_host: &RocHost) {
         unsafe { value.decref(roc_host); }
     }
 }
@@ -24045,13 +24089,13 @@ unsafe extern "C" {
     pub fn hosted_http_pending_wait(arg0: *mut u64, arg1: AtOrNoTimeout) -> HostHttpPendingWaitResult;
 
     /// Hosted symbol for Host.http_read_body!
-    /// Roc signature: Resource.Handle([HttpResponseKind]), [Chunk, ToEnd(U64)] => Try(List(U8), [EndOfBody, HttpErr([BadBody, BadPem(Str), Interrupted, NetworkError, Other(List(U8)), Timeout, TlsErr({ detail : Str, host : Str, reason : Tls.Reason })]), ReadLimitExceeded])
+    /// Roc signature: Resource.Handle([HttpResponseKind]), [Chunk, ChunkWithin(U64), ToEnd(U64)] => Try(List(U8), [EndOfBody, HttpErr([BadBody, BadPem(Str), Interrupted, NetworkError, Other(List(U8)), Timeout, TlsErr({ detail : Str, host : Str, reason : Tls.Reason })]), NotReady, ReadLimitExceeded])
     /// Owned arguments. Release each exactly once before returning, unless it is
     /// moved into storage or into the result:
     ///     unsafe { decref_box_with(arg0 as RocBox, core::mem::align_of::<u64>(), false, None, roc_host); }
     ///     unsafe { arg1.decref(roc_host); }
     /// The result is owned by Roc: return exactly one owned reference.
-    pub fn hosted_http_read_body(arg0: *mut u64, arg1: ChunkOrToEnd) -> HostHttpReadBodyResult;
+    pub fn hosted_http_read_body(arg0: *mut u64, arg1: ChunkOrChunkWithinOrToEnd) -> HostHttpReadBodyResult;
 
     /// Hosted symbol for Host.http_send_request!
     /// Roc signature: { body : List(U8), headers : List((Str, Str)), method : U8, method_ext : Str, timeout_ms : U64, uri : Str } => Try({ body : List(U8), headers : List((Str, Str)), status : U16 }, [BadBody, BadPem(Str), Interrupted, NetworkError, Other(List(U8)), Timeout, TlsErr({ detail : Str, host : Str, reason : Tls.Reason })])

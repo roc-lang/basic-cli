@@ -109,8 +109,7 @@ in_flight! = || {
 	Stdout.line!("the response is returned again: ok")?
 
 	# A wait that does not wait returns a response that has arrived, although
-	# the app made no HTTP call since the request was started. Several times,
-	# as the host must turn its runtime more than once to read it.
+	# the app made no HTTP call since the request was started.
 	for _ in [1, 2, 3] {
 		arrived = Http.start!(request("/utf8test"), {})?
 		Sleep.millis!(300)?
@@ -163,6 +162,12 @@ timing! = || {
 	check(began.elapsed!() < Duration.millis(500), "start! does not wait for the response")?
 	check(is_ready(pending.wait_within!(Duration.millis(100))) == False, "wait_within! returned a response too early")?
 	Stdout.line!("start! returns at once: ok")?
+
+	# The request is sent and answered while the app does something else.
+	background = Http.start!(request("/delay/500"), {})?
+	Sleep.millis!(1500)?
+	check(is_ready(background.wait_within!(Duration.zero)), "the request made no progress in the background")?
+	Stdout.line!("progress without an HTTP call: ok")?
 
 	# The timeout of the request counts from `start!`, also while the app is
 	# not waiting for it. The late wait finds that it has expired.
