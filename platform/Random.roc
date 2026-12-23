@@ -1,14 +1,18 @@
 import IOErr
 import Host
 
-## Obtain random seed values from the operating system's entropy source.
+## Read random seed values from the operating system's cryptographic entropy source.
 Random :: [].{
 
-	## Generate a random 64-bit unsigned integer seed.
+	## Read 64 random bits from the OS entropy source.
+	##
+	## Returns `Err(RandomErr(err))` if the OS entropy source fails.
 	seed_u64! : () => Try(U64, [RandomErr(IOErr)])
 	seed_u64! = || widen_random_err(Host.random_seed_u64!())
 
-	## Generate a random 32-bit unsigned integer seed.
+	## Read 32 random bits from the OS entropy source.
+	##
+	## Returns `Err(RandomErr(err))` if the OS entropy source fails.
 	seed_u32! : () => Try(U32, [RandomErr(IOErr)])
 	seed_u32! = || widen_random_err(Host.random_seed_u32!())
 }

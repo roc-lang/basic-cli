@@ -1,18 +1,12 @@
 # Using a published basic-cli release with Nix
 
-`nix build .` and `nix build .#platform` produce an unpacked published platform.
-`nix build .#bundle` produces its original `.tar.zst` archive. Both use the URL and
-SHA-256 in `release.json`; they do not rebuild this checkout's Rust hosts. The
-archive includes every supported platform target.
+`nix build .` and `nix build .#platform` unpack the published platform release, and `nix build .#bundle` fetches its original `.tar.zst` archive. Both use the URL and SHA-256 in [`release.json`](release.json) without rebuilding this checkout's Rust hosts. The archive includes every supported platform target.
 
-The platform imports a separate HTTP package. Its archive is also pinned, so a
-consumer can compile inside a Nix sandbox without downloading Roc packages during
-the build. `platform.dependencyReplacements` supplies the corresponding compiler
-arguments; `platform.compiler` supplies the compiler tested with these packages.
+Because the platform imports the `roc-lang/http` package, `release.json` pins that archive as well so consumers can build inside the Nix sandbox without network access. `platform.dependencyReplacements` provides the `--replace-dep` flags, and `platform.compiler` provides the Roc compiler tested with those packages.
 
 ## Downstream application
 
-Create this `flake.nix` in your application directory:
+Create `flake.nix` in your application directory:
 
 ```nix
 {
@@ -42,7 +36,7 @@ Create this `flake.nix` in your application directory:
 }
 ```
 
-Create `main.roc` as a template whose platform URL Nix fills in:
+Create `main.roc` as a template whose `@platformUrl@` placeholder Nix substitutes:
 
 ```roc
 app [main!] { pf: platform "@platformUrl@" }
@@ -52,33 +46,19 @@ import pf.Stdout
 main! = |_args| Stdout.line!("Hello from basic-cli!")
 ```
 
-Run `nix build` and then `./result/bin/hello`. Commit `flake.lock` to pin the
-basic-cli flake and its inputs. For another host, change `system` to
-`aarch64-linux` or `aarch64-darwin`; Intel macOS uses `x86_64-darwin` and
-`basic-cli.inputs.nixpkgs-x86-darwin` for `pkgs`.
+Run `nix build` and then `./result/bin/hello`. Commit `flake.lock` to pin `basic-cli` and its inputs. On other hosts, set `system` to `aarch64-linux` or `aarch64-darwin`; Intel macOS uses `x86_64-darwin` with `basic-cli.inputs.nixpkgs-x86-darwin` for `pkgs`.
 
-The `--replace-dep` arguments replace the published URLs with unpacked Nix store
-paths. An absolute store path cannot be used directly in a Roc platform header.
-The shell accepts Roc exit code 2 because older platform releases can compile
-successfully with warnings; running and copying the executable still verifies
-that a usable binary was produced.
+The `--replace-dep` flags swap the published URLs for unpacked Nix store paths (Roc platform headers do not accept bare absolute store paths). The build script accepts Roc exit code `2` because older platform releases can compile with warnings; running and copying the resulting binary verifies it works.
 
-The repository's `checks.consumer` builds and runs the same kind of application.
-Run `nix flake check` to exercise it locally; CI runs it on Linux and macOS.
+The repository's `checks.consumer` check builds and runs this same workflow using [`consumer.roc`](consumer.roc). Run `nix flake check` locally to test it; CI runs it on Linux and macOS.
 
 ## Updating the release
 
-The release workflow updates `release.json` in its release follow-up PR alongside
-the examples. To update it manually, use Python, GNU tar, and zstd:
+The `Release` workflow updates `nix/release.json` in its follow-up PR alongside the checked-in examples. To update it manually, install Python, GNU `tar`, and `zstd`, then run:
 
 ```sh
 python3 scripts/update_nix_release.py --version VERSION --url RELEASE_BUNDLE_URL
 nix flake check
 ```
 
-The updater hashes the published archive and the direct package downloads named
-in its `main.roc`, rather than using the current checkout's package declarations.
-It also records the Roc nightly that built the release (`compiler` in `release.json`),
-defaulting to the devshell nightly in `flake.nix`; pass `--compiler` to override it.
-If a future dependency introduces its own package imports, extend the pins and
-replacement arguments before publishing it through this flake.
+The updater hashes the published bundle and the direct package URLs declared in that bundle's `main.roc`. It also writes `compiler` in `release.json` from the devshell nightly in `flake.nix`; pass `--compiler` to override it. If a future dependency adds transitive package imports, extend the pins and replacement flags in [`release.nix`](release.nix) and `scripts/update_nix_release.py` before publishing.

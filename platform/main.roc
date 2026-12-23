@@ -1,12 +1,17 @@
 ## A native command-line platform with filesystem, process, network, terminal,
-## SQLite, environment, random, and UTC effects.
+## SQLite, environment, time, signal, and random effects.
 platform ""
 	requires {
-		## The application entry point receives command-line arguments only; the
-		## launcher-supplied program name is available from Env.program_name!.
-		main! : List([Utf8(Str), UnixBytes(List(U8)), WindowsU16s(List(U16))]) => Try({}, [Exit(I32), Interrupted, ..])
+		## The application entry point.
+		##
+		## Receives command-line arguments without the invocation name; read
+		## that separately with `Env.program_name!`. Returns exit code 0 on
+		## `Ok({})`, `code` on `Err(Exit(code))`, `128 + signal` (Unix) or
+		## `130` (Windows) on `Err(Interrupted)`, and `1` (after printing the
+		## error to stderr) on any other `Err`.
+		main! : List(OsStr) => Try({}, [Exit(I32), Interrupted, ..])
 	}
-	exposes [Cmd, Duration, Env, File, Http, IOErr, Locale, Monotonic, OsStr, Path, Random, Signal, Sleep, Sqlite, Stderr, Stdin, Stdout, System, Tcp, Tty, UnixSocket, Url, Utc]
+	exposes [Cmd, Duration, Env, File, Http, IOErr, Locale, Monotonic, OsStr, Path, Random, Signal, Sleep, Sqlite, Stderr, Stdin, Stdout, System, Tcp, Tls, Tty, UnixSocket, Url, Utc]
 	packages {
 		# HTTP data types (Method, Request, Response) come from the shared
 		# roc-lang/http package so apps and other packages using it see the same
@@ -35,18 +40,13 @@ platform ""
 		"hosted_env_cwd": Host.env_cwd!,
 		"hosted_env_dict": Host.env_dict!,
 		"hosted_env_exe_path": Host.env_exe_path!,
-		# Environment additions are appended to preserve existing hosted ABI numbering.
 		"hosted_env_program_name": Host.env_program_name!,
 		"hosted_env_set_cwd": Host.env_set_cwd!,
 		"hosted_env_temp_dir": Host.env_temp_dir!,
 		"hosted_env_var": Host.env_var!,
-		# Appends follow the writes, not alphabetical order, so the shared result
-		# type keeps its HostFileDeleteResult name in the generated glue.
 		"hosted_file_append_bytes": Host.file_append_bytes!,
 		"hosted_file_append_utf8": Host.file_append_utf8!,
 		"hosted_file_delete": Host.file_delete!,
-		# New file hosted functions are kept at the end so adding them does not
-		# renumber the generated glue types for existing modules.
 		"hosted_file_hard_link": Host.file_hard_link!,
 		"hosted_file_is_executable": Host.file_is_executable!,
 		"hosted_file_is_readable": Host.file_is_readable!,
@@ -77,7 +77,6 @@ platform ""
 		"hosted_http_pending_follow": Host.http_pending_follow!,
 		"hosted_http_pending_wait": Host.http_pending_wait!,
 		"hosted_http_read_body": Host.http_read_body!,
-		# HTTP is likewise kept at the end to avoid renumbering glue types.
 		"hosted_http_send_request": Host.http_send_request!,
 		"hosted_http_send_streaming": Host.http_send_streaming!,
 		"hosted_http_start": Host.http_start!,
@@ -117,8 +116,8 @@ platform ""
 		"hosted_stdout_write_bytes": Host.stdout_write_bytes!,
 		"hosted_system_target": System.target!,
 		"hosted_tcp_accept": Host.tcp_accept!,
-		# TCP hosted functions are likewise kept at the end to avoid renumbering.
 		"hosted_tcp_connect": Host.tcp_connect!,
+		"hosted_tcp_connect_tls": Host.tcp_connect_tls!,
 		"hosted_tcp_listen": Host.tcp_listen!,
 		"hosted_tcp_listener_close": Host.tcp_listener_close!,
 		"hosted_tcp_local_port": Host.tcp_local_port!,
@@ -170,14 +169,15 @@ import Stdin
 import Stdout
 import Stderr
 import Tcp
+import Tls
 import Tty
 import UnixSocket
 import Url
 import Utc
 
-## The native host removes the invocation name (argv[0]) before calling this
-## function. Applications can read that value separately with Env.program_name!.
-main_for_host! : List(OsStr.OsStr) => I32
+## The native host removes the invocation name (`argv[0]`) before calling this
+## function. Applications can read that value separately with `Env.program_name!`.
+main_for_host! : List(OsStr) => I32
 main_for_host! = |args|
 	match main!(args) {
 		Ok({}) => 0

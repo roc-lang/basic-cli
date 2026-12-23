@@ -1,5 +1,5 @@
 ## Create, inspect, and clean up a small directory tree.
-app [main!] { pf: platform "https://github.com/roc-lang/basic-cli/releases/download/0.27.0/9yjxqdGTP4xSpSEmDazwTmRsehfRZzA19pwEKkR6fj1g.tar.zst" }
+app [main!] { pf: platform "https://github.com/roc-lang/basic-cli/releases/download/0.29.0/9WyaGWRAjfxQYBS6Q1BkXR3F1mauDvLUzQDaQmLVAWWC.tar.zst" }
 
 import pf.OsStr
 import pf.Stdout
@@ -13,34 +13,30 @@ main! = |_args| {
 
 	workspace.delete_all!() ?? {}
 
-	# Create a directory
 	workspace.create_dir!()?
 
-	# Create a directory and its parents
+	# `create_all!` also creates any missing parent directories.
 	components : Path
 	components = "demo-workspace/src/components"
 
 	components.create_all!()?
 
-	# Create a child directory
 	assets : Path
 	assets = "demo-workspace/assets"
 
 	assets.create_dir!()?
 
-	# List the contents of a directory
 	paths = workspace.list!()?
 
 	displayed = paths.map(|path| path.display())
 
-	# Check the contents of the directory
 	expect paths.len() == 2
 	expect displayed.contains("demo-workspace/src")
 	expect displayed.contains("demo-workspace/assets")
 
 	Stdout.line!("Workspace entries: ${Str.join_with(displayed, ", ")}")?
 
-	# Delete all directories recursively
+	# Remove the directory and everything inside it.
 	workspace.delete_all!()?
 
 	Stdout.line!("Workspace cleaned up.")?

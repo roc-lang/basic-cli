@@ -3,6 +3,7 @@ import InternalHttp
 import InternalSqlite
 import Resource
 import System
+import Tls
 
 ## Declare the hosted effects and ABI-safe data exchanged with the native host.
 Host :: [].{
@@ -166,7 +167,7 @@ Host :: [].{
 	# reads from the one cursor the response's streams share: `Chunk` is the
 	# next non-empty chunk of at most 64 KiB, `ToEnd(max)` is everything unread,
 	# or `ReadLimitExceeded` once more than `max` bytes of it have arrived.
-	http_send_streaming! : InternalHttp.RequestToAndFromHost, [NoTimeout, After(U64)], [NoTimeout, At(U64)] => Try(InternalHttp.StreamingResponseFromHost, InternalHttp.TransportErr)
+	http_send_streaming! : InternalHttp.RequestToAndFromHost, [NoTimeout, After(U64)], [NoTimeout, At(U64)], Tls.Trust => Try(InternalHttp.StreamingResponseFromHost, InternalHttp.TransportErr)
 	http_read_body! : Resource.HttpResponse, [Chunk, ToEnd(U64)] => Try(List(U8), [EndOfBody, ReadLimitExceeded, HttpErr(InternalHttp.TransportErr)])
 	signal_catch! : List([Interrupt, Terminate(System.Unix), User1(System.Unix), User2(System.Unix), WindowResize(System.Unix)]) => Try({}, [SignalErr(IOErr)])
 	signal_poll! : () => List([Interrupt, Terminate, User1, User2, WindowResize])
@@ -199,8 +200,13 @@ Host :: [].{
 	# with the status and `Location` of each redirect followed so far, in
 	# order. `http_pending_follow!` replaces the request behind a handle by the
 	# next redirect hop and records the status and `Location` that led there.
-	http_start! : InternalHttp.RequestToAndFromHost, [NoTimeout, After(U64)], [NoTimeout, At(U64)] => Try(Resource.HttpPending, List(U8))
+	http_start! : InternalHttp.RequestToAndFromHost, [NoTimeout, After(U64)], [NoTimeout, At(U64)], Tls.Trust => Try(Resource.HttpPending, List(U8))
 	http_pending_wait! : Resource.HttpPending, [NoTimeout, At(U64)] => Try([Ready({ response : InternalHttp.StreamingResponseFromHost, redirects : List((U16, Str)) }), NotReady], [Closed, HttpErr(InternalHttp.TransportErr)])
 	http_pending_follow! : Resource.HttpPending, InternalHttp.RequestToAndFromHost, U16, Str => {}
 	http_pending_close! : Resource.HttpPending => {}
+
+	# TLS over TCP. The timeout, in nanoseconds, bounds resolution, connecting
+	# and the handshake. `TlsErr` is a failed handshake, `BadPem` unusable trust
+	# roots, found before any network activity.
+	tcp_connect_tls! : Str, U16, U64, Tls.Trust => Try(Resource.TcpConnection, [TcpErr(IOErr), TlsErr(Tls.Err), BadPem(Str)])
 }

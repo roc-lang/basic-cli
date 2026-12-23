@@ -3,28 +3,30 @@ import Host
 
 ## Read lines, chunks, or all remaining bytes from standard input.
 ##
-## Every read ends the same way: once all input has been returned, the next
-## read is `Err(EndOfInput)`. An empty `Ok` is real data, such as an empty line.
-## All reads share one buffer, so they can be mixed freely: reading a few lines
-## and then calling [read_to_end!] loses nothing.
-## Interrupted reads retain bytes already buffered by the platform. A terminal
-## may discard an unsubmitted input line on Ctrl-C before delivering any bytes.
+## [`line!`](#Stdin.line!) and [`bytes!`](#Stdin.bytes!) report the end of input
+## as `Err(EndOfInput)`, so an empty `Ok` from [`line!`](#Stdin.line!) is a real
+## empty line. [`read_to_end!`](#Stdin.read_to_end!) returns `Ok([])` once no
+## bytes remain. All reads share one buffer and can be mixed freely: reading a
+## few lines and then calling [`read_to_end!`](#Stdin.read_to_end!) loses
+## nothing.
+##
+## Interrupted reads (`Err(Interrupted)`) keep any bytes already buffered for
+## later reads. A terminal may discard an unsubmitted input line on Ctrl+C
+## before delivering any bytes.
 Stdin :: [].{
 
-	## Read a line from [standard input](https://en.wikipedia.org/wiki/Standard_streams#Standard_input_(stdin)).
+	## Read one line of UTF-8 text from standard input.
 	##
-	## A line ends at `\n`. The terminator is not returned, and one `\r` before
-	## it is removed. Input that ends without a `\n` still yields its last
-	## line; after that the result is `Err(EndOfInput)`. An empty line is
-	## `Ok("")`.
+	## A line ends at `\n`. The terminator is stripped along with one `\r`
+	## immediately before it. Input that ends without `\n` still yields its last
+	## line; the next call returns `Err(EndOfInput)`. An empty line is `Ok("")`.
+	## Lines have no length limit.
 	##
-	## A line that is not valid UTF-8 is consumed and reported as `BadUtf8`;
+	## A line containing invalid UTF-8 is consumed and reported as `BadUtf8`;
 	## the next call reads the line after it.
 	##
-	## > This function will block the program from continuing until `stdin` receives a newline character
-	## (e.g. because the user pressed Enter in the terminal), so using it can result in the appearance of the
-	## program having gotten stuck. It's often helpful to print a prompt first, so
-	## the user knows it's necessary to enter something before the program will continue.
+	## Blocks until standard input receives a newline or reaches EOF, so print a
+	## prompt first when reading interactively from a terminal.
 	line! : () => Try(Str, [EndOfInput, Interrupted, BadUtf8({ problem : Str.Utf8Problem, index : U64 }), StdinErr(IOErr)])
 	line! = ||
 		match Host.stdin_line!() {
@@ -34,38 +36,40 @@ Stdin :: [].{
 			Err(StdinErr(err)) => Err(StdinErr(err))
 		}
 
-	## Read bytes from [standard input](https://en.wikipedia.org/wiki/Standard_streams#Standard_input_(stdin)).
+	## Read bytes from standard input.
 	##
-	## Returns at least one byte and no more than 16,384, or `Err(EndOfInput)`
-	## once the input has ended. Use [chunks] to process all of the input a
-	## piece at a time, or [read_to_end!] to collect it.
+	## Returns between 1 and 16,384 bytes, or `Err(EndOfInput)` once input has
+	## ended. Use [chunks] to process all input incrementally, or
+	## [`read_to_end!`](#Stdin.read_to_end!) to collect it all at once.
 	##
-	## > This is typically used in combination with [Tty.enable_raw_mode!],
-	## which disables default terminal behaviour and allows reading input
-	## without buffering until Enter key is pressed.
+	## Often paired with [`Tty.enable_raw_mode!`](../Tty/#Tty.enable_raw_mode!)
+	## to read keystrokes immediately instead of waiting for Enter.
 	bytes! : () => Try(List(U8), [EndOfInput, Interrupted, StdinErr(IOErr)])
 	bytes! = || widen_stdin_end_err(Host.stdin_bytes!())
 
-	## Read all bytes from [standard input](https://en.wikipedia.org/wiki/Standard_streams#Standard_input_(stdin))
-	## until [EOF](https://en.wikipedia.org/wiki/End-of-file) in this source.
+	## Read all remaining bytes from standard input until EOF.
+	##
+	## Returns `Ok([])` if standard input is already at EOF. If interrupted
+	## (`Err(Interrupted)`), bytes read so far remain buffered for later reads.
 	read_to_end! : () => Try(List(U8), [Interrupted, StdinErr(IOErr)])
 	read_to_end! = || widen_stdin_err(Host.stdin_read_to_end!())
 
-	## Lazily read standard input a line at a time, as [line!] does.
+	## Lazily read standard input one line at a time, using [`line!`](#Stdin.line!).
 	##
-	## Building the stream reads nothing. The stream ends at the end of input.
-	## A `BadUtf8` item concerns one line, and the stream continues with the
-	## next. A `StdinErr` item is the last one.
+	## Building the stream reads nothing. The stream ends at EOF. A `BadUtf8`
+	## item applies to one line and the stream continues with the next;
+	## `Interrupted` and `StdinErr` end the stream.
 	##
-	## Each item is one read and the stream holds no input of its own, so
-	## leaving the loop early loses nothing: whatever reads next, including a
-	## second `Stdin.lines()`, starts at the line after the last one yielded.
+	## Each item performs one read and the stream holds no buffer of its own, so
+	## leaving the loop early loses nothing: the next read, including a second
+	## `Stdin.lines()`, starts at the following line.
 	##
 	## ```roc
 	## for! item in Stdin.lines() {
 	##     match item {
 	##         Ok(line) => Stdout.line!(line)?
 	##         Err(BadUtf8(_)) => {}
+	##         Err(Interrupted) => { return Err(Interrupted) }
 	##         Err(StdinErr(err)) => { return Err(StdinErr(err)) }
 	##     }
 	## }
@@ -89,14 +93,14 @@ Stdin :: [].{
 				},
 		)
 
-	## Lazily read standard input as non-empty chunks of bytes, as [bytes!]
-	## does. Chunk boundaries do not correspond to lines or text encoding
-	## boundaries.
+	## Lazily read standard input as non-empty byte chunks of at most 16,384
+	## bytes, using [`bytes!`](#Stdin.bytes!). Chunk boundaries do not align
+	## with lines or UTF-8 character boundaries.
 	##
-	## Building the stream reads nothing. The stream ends at the end of input,
-	## and a `StdinErr` item is the last one. Each item is one read and the
-	## stream holds no input of its own, so it can follow [line!] or [lines]
-	## without losing a byte.
+	## Building the stream reads nothing. The stream ends at EOF, or after an
+	## `Interrupted` or `StdinErr` item. Each item performs one read and the
+	## stream holds no buffer of its own, so it can follow [`line!`](#Stdin.line!)
+	## or [lines] without losing a byte.
 	##
 	## ```roc
 	## for! item in Stdin.chunks() {
@@ -122,10 +126,10 @@ Stdin :: [].{
 		)
 }
 
-## A tag union that crosses the host boundary is closed by design, so each
-## public function rebuilds the error it forwards. That gives callers an open
-## union, which `?` can combine with other error types however the function is
-## called: directly, as a method, or through a function value.
+# A tag union that crosses the host boundary is closed by design, so each
+# public function rebuilds the error it forwards. That gives callers an open
+# union, which `?` can combine with other error types however the function is
+# called: directly, as a method, or through a function value.
 widen_stdin_end_err : Try(v, [EndOfInput, Interrupted, StdinErr(IOErr)]) -> Try(v, [EndOfInput, Interrupted, StdinErr(IOErr)])
 widen_stdin_end_err = |result|
 	match result {

@@ -1,8 +1,8 @@
 {
-  "version": "0.27.0",
-  "compiler": "nightly-2026-11-06-34f137a",
-  "url": "https://github.com/roc-lang/basic-cli/releases/download/0.27.0/9yjxqdGTP4xSpSEmDazwTmRsehfRZzA19pwEKkR6fj1g.tar.zst",
-  "hash": "sha256-gXYN2dbzHYoe9CYzVyKL3KzE7yPmumJKv/AuFhckqK8=",
+  "version": "0.29.0",
+  "compiler": "nightly-2026-11-13-03dce41",
+  "url": "https://github.com/roc-lang/basic-cli/releases/download/0.29.0/9WyaGWRAjfxQYBS6Q1BkXR3F1mauDvLUzQDaQmLVAWWC.tar.zst",
+  "hash": "sha256-Vv51ofpSvEVCcjHM8Jjuh3SD22sxx3EBSC9tZ3l9Vao=",
   "dependencies": {
     "http": {
       "url": "https://github.com/roc-lang/http/releases/download/1.0.0/6ZUwqYhCS8PU9Mo6MF7oV82ET2o7KYb57CLKDq4cq4sS.tar.zst",

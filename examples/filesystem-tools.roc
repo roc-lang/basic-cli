@@ -1,6 +1,6 @@
 ## Prepare a distributable directory without changing its source files.
 ## Usage: roc filesystem-tools.roc -- path/to/site path/to/new-release
-app [main!] { pf: platform "https://github.com/roc-lang/basic-cli/releases/download/0.27.0/9yjxqdGTP4xSpSEmDazwTmRsehfRZzA19pwEKkR6fj1g.tar.zst" }
+app [main!] { pf: platform "https://github.com/roc-lang/basic-cli/releases/download/0.29.0/9WyaGWRAjfxQYBS6Q1BkXR3F1mauDvLUzQDaQmLVAWWC.tar.zst" }
 
 import pf.Env
 import pf.OsStr
@@ -23,7 +23,7 @@ main! = |args| {
 			Path.copy_dir!(source, staged)?
 			Path.write_utf8!(Path.join(staged, "RELEASE.txt"), "Prepared with basic-cli\n")?
 
-			# The destination must be new, protecting an existing release from overwrite.
+			# `copy_dir!` fails if the destination already exists, so it never overwrites an existing release.
 			Path.copy_dir!(staged, destination)?
 			Ok({})
 		},

@@ -297,7 +297,6 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tower-service",
- "webpki-roots",
 ]
 
 [[package]]
@@ -502,7 +501,7 @@ dependencies = [
 
 [[package]]
 name = "roc_host"
-version = "0.27.0"
+version = "0.29.0"
 dependencies = [
  "bytes",
  "getrandom 0.2.16",
@@ -521,6 +520,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tower-service",
+ "webpki-roots",
  "windows-sys 0.59.0",
 ]
 

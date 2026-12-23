@@ -239,6 +239,15 @@ def helper_server(name: str | None) -> Iterator[None]:
     elif name == "tcp":
         args = [sys.executable, str(ROOT / "scripts" / "tcp_echo_server.py")]
         port = 8085
+    elif name == "tls":
+        args = [sys.executable, str(ROOT / "scripts" / "tls_test_server.py")]
+        port = 8443
+    elif name == "stream-oracle":
+        args = [sys.executable, str(ROOT / "scripts" / "stream_oracle.py")]
+        port = 8095
+    elif name == "http-oracle":
+        args = [sys.executable, str(ROOT / "scripts" / "http_oracle.py")]
+        port = 8096
     else:
         raise SystemExit(f"Unknown helper server: {name}")
     process = subprocess.Popen(args, cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
@@ -749,6 +758,9 @@ def run_suite(
         if "validate" in operations:
             print("\n=== RUST TEST ===")
             command("cargo", "test", "--locked", "--lib")
+            print("\n=== PLATFORM CHECK ===")
+            # Reevaluate dependency constants and fail on warnings as consumers do.
+            command(ROC, "check", ROOT / "platform" / "main.roc", "--no-cache", "--max-transitive-mb=256")
             print("\n=== PLATFORM TEST ===")
             command(ROC, "test", ROOT / "platform" / "main.roc", *roc_extra_args())
         for stage in ("fmt", "check", "test"):

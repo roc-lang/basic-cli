@@ -59,10 +59,11 @@ jobs:
       - uses: mlugg/setup-zig@8d6198c65fb0feaa111df26e6b467fea8345e46f # ratchet:mlugg/setup-zig@v2.0.5
         with:
           version: 0.17.0
-      - uses: roc-lang/setup-roc@cbe782d6f165b89c87d99f50a59ac4f5f73b4427 # ratchet:roc-lang/setup-roc@v0.3.0
+      - uses: roc-lang/setup-roc@c4ad532054c48a3a67f9eba42371d9b02e0dee55 # main: extract Windows zips with 7z (#15)
         with:
-          version: nightly-new-compiler
-          nightly-tag: nightly-2026-11-06-34f137a
+          version: nightly
+          nightly-tag: nightly-2026-11-13-03dce41
+          cache: 'false'
       - name: Install Rust toolchain
         run: |
           rustup toolchain install "${{ needs.rust-version.outputs.version }}" --profile minimal --target x86_64-unknown-linux-musl --component llvm-tools-preview
@@ -70,6 +71,8 @@ jobs:
       - uses: ./.github/actions/linker-inputs-cache
       - name: Test release tooling
         run: python3 -m unittest scripts/test_check_release_version.py scripts/test_check_release_branch.py scripts/test_check_version_bump.py scripts/test_update_nix_release.py scripts/test_check_roc_nightly.py scripts/test_windows_runtime.py scripts/test_third_party_notices.py scripts/test_linker_inputs.py
+      - name: Test the correctness oracles' models
+        run: python3 -m unittest scripts/test_stream_oracle.py scripts/test_http_oracle.py
       - name: Check third-party notices are current
         run: python3 scripts/third_party_notices.py --check
       - name: Check Roc nightly pins are in sync
@@ -113,10 +116,11 @@ jobs:
       - uses: mlugg/setup-zig@8d6198c65fb0feaa111df26e6b467fea8345e46f
         with:
           version: 0.17.0
-      - uses: roc-lang/setup-roc@cbe782d6f165b89c87d99f50a59ac4f5f73b4427 # ratchet:roc-lang/setup-roc@v0.3.0
+      - uses: roc-lang/setup-roc@c4ad532054c48a3a67f9eba42371d9b02e0dee55 # main: extract Windows zips with 7z (#15)
         with:
-          version: nightly-new-compiler
-          nightly-tag: nightly-2026-11-06-34f137a
+          version: nightly
+          nightly-tag: nightly-2026-11-13-03dce41
+          cache: 'false'
       - name: Install Rust toolchain
         shell: bash
         run: |
@@ -161,10 +165,11 @@ jobs:
         uses: mlugg/setup-zig@8d6198c65fb0feaa111df26e6b467fea8345e46f # ratchet:mlugg/setup-zig@v2.0.5
         with:
           version: 0.17.0
-      - uses: roc-lang/setup-roc@cbe782d6f165b89c87d99f50a59ac4f5f73b4427 # ratchet:roc-lang/setup-roc@v0.3.0
+      - uses: roc-lang/setup-roc@c4ad532054c48a3a67f9eba42371d9b02e0dee55 # main: extract Windows zips with 7z (#15)
         with:
-          version: nightly-new-compiler
-          nightly-tag: nightly-2026-11-06-34f137a
+          version: nightly
+          nightly-tag: nightly-2026-11-13-03dce41
+          cache: 'false'
       - name: Install Rust toolchain
         shell: bash
         run: |
@@ -219,9 +224,20 @@ jobs:
           rustup default "${{ needs.rust-version.outputs.version }}"
       - name: Install Valgrind
         if: matrix.valgrind
+        shell: bash
         run: |
-          sudo apt-get update
-          sudo apt-get install --yes valgrind
+          # Valgrind 3.28 fixes a Memcheck false positive on Roc tag union padding.
+          # https://bugs.kde.org/show_bug.cgi?id=523434
+          cd "$RUNNER_TEMP"
+          archive=valgrind-3.28.0.tar.bz2
+          curl --fail --location --retry 3 --output "$archive" "https://sourceware.org/pub/valgrind/$archive"
+          printf '%s  %s\n' 9f7a18d128f05d3a80fea53e6953f34aad7200a425ceaee46099a8a798a7dd9c "$archive" | sha256sum --check
+          tar -xjf "$archive"
+          cd valgrind-3.28.0
+          ./configure --prefix="$RUNNER_TEMP/valgrind"
+          make -j "$(nproc)"
+          make install
+          echo "$RUNNER_TEMP/valgrind/bin" >> "$GITHUB_PATH"
       - name: Download native example binaries
         uses: actions/download-artifact@v8
         with:

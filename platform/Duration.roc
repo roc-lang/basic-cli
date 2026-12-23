@@ -101,9 +101,11 @@ Duration :: { nanos : U64 }.{
 
 	## Pause the current process for this duration.
 	##
-	## Use this for a wait that was computed, such as
+	## Use this for a computed wait, such as
 	## `interval.minus(start.elapsed!()).sleep!()`; `Sleep.millis!(250)` reads
-	## better for a literal one. `Duration.zero` returns immediately.
+	## better for a literal one. `Duration.zero` returns immediately unless a
+	## caught signal is already pending. Returns `Err(Interrupted)` if a caught
+	## signal is pending or arrives before the wait completes.
 	sleep! : Duration => Try({}, [Interrupted])
 	sleep! = |duration| match Host.sleep_nanos!(duration.nanos) {
 		Ok({}) => Ok({})

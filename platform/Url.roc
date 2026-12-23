@@ -1,9 +1,16 @@
-## A validated HTTP or HTTPS URL implemented entirely in Roc.
+## A validated HTTP or HTTPS URL.
 ##
-## This is deliberately stricter than a browser parser. Hosts must be ASCII
-## DNS names, dotted-decimal IPv4 addresses, or bracketed IPv6 addresses made
-## from hexadecimal groups with optional :: elision. IPv4-in-IPv6 and Unicode
-## domain names are intentionally unsupported.
+## Parsing is deliberately stricter than a browser URL parser: credentials are
+## rejected, hosts must be ASCII DNS names, dotted-decimal IPv4 addresses, or
+## bracketed IPv6 addresses made from hexadecimal groups with optional `::`
+## elision. IPv4-in-IPv6 and Unicode domain names (use Punycode instead) are
+## unsupported.
+##
+## ```roc
+## base : Url.Url
+## base = "https://api.example.com"
+## url = base.append_path_segments(["v1", "search"]).append_query_param("q", "roc")
+## ```
 Url :: {
 	scheme : [Http, Https],
 	host : Str,
@@ -15,9 +22,11 @@ Url :: {
 
 	## A reason a URL or relative reference could not be parsed.
 	##
-	## This error set describes this module's strict HTTP/HTTPS subset. Inputs
-	## that browsers might repair, such as missing authority slashes or
-	## backslashes, are rejected instead.
+	## Covers this module's strict HTTP/HTTPS subset: inputs that browsers might
+	## repair, such as missing authority slashes or backslashes, are rejected.
+	## `InvalidCharacter(byte)` carries the offending ASCII byte;
+	## `InvalidPercentEncoding(index)` carries the byte offset of `%` within its
+	## component.
 	ParseErr : [
 		CredentialsNotAllowed,
 		EmptyHost,
@@ -36,16 +45,19 @@ Url :: {
 
 	## Parse a dynamic string as an absolute HTTP or HTTPS URL.
 	##
-	## The input must contain an explicit scheme and authority. Its host is
-	## lowercased, default ports are removed, dot path segments are normalized,
-	## and non-ASCII path, query, and fragment bytes are percent-encoded.
+	## The input must contain an explicit scheme (`http://` or `https://`) and
+	## authority. DNS hosts are lowercased, leading zeros in IPv4 octets are
+	## stripped, default ports (`80` and `443`) are removed, dot path segments
+	## are normalized, existing `%XX` hex escapes are uppercased, and non-ASCII
+	## path, query, and fragment bytes are percent-encoded.
 	parse : Str -> Try(Url, ParseErr)
 	parse = |input| parse_absolute(input)
 
-	## Convert a quoted literal to a URL using the same validation as parse.
+	## Convert a quoted literal to a `Url` using the same validation as [parse].
 	##
 	## Roc calls this automatically when a quoted literal is expected to have
-	## type Url. A rejected literal reports a descriptive BadQuotedBytes error.
+	## type `Url`. A rejected literal reports a descriptive `BadQuotedBytes`
+	## error.
 	from_quote : Str -> Try(Url, [BadQuotedBytes(Str)])
 	from_quote = |input|
 		match parse_absolute(input) {
@@ -86,7 +98,8 @@ Url :: {
 	## Serialize the URL in a stable normalized ASCII form.
 	##
 	## Scheme and DNS host names are lowercase, default ports are omitted,
-	## paths are absolute, and IPv6 addresses use eight unpadded groups.
+	## paths are absolute, and bracketed IPv6 addresses use eight lowercase
+	## unpadded hexadecimal groups.
 	to_str : Url -> Str
 	to_str = |url| serialize(url, True)
 
@@ -102,13 +115,13 @@ Url :: {
 	to_hash : Url, Hasher -> Hasher
 	to_hash = |url, hasher| Str.to_hash(to_str(url), hasher)
 
-	## Return Http or Https.
+	## Return `Http` or `Https`.
 	scheme : Url -> [Http, Https]
 	scheme = |url| url.scheme
 
 	## Return the canonical host.
 	##
-	## IPv6 brackets are omitted; to_str includes them where required.
+	## IPv6 brackets are omitted; [to_str] includes them.
 	host : Url -> Str
 	host = |url|
 		if url.host.starts_with("[") {
@@ -119,23 +132,23 @@ Url :: {
 
 	## Return an explicit non-default port.
 	##
-	## Ports 80 for HTTP and 443 for HTTPS are canonicalized to None.
+	## Ports `80` for HTTP and `443` for HTTPS are normalized to `None`.
 	port : Url -> [None, Some(U16)]
 	port = |url| url.port
 
-	## Return the absolute percent-encoded path, always beginning with slash.
+	## Return the absolute percent-encoded path, always starting with `/`.
 	path : Url -> Str
 	path = |url| url.path
 
-	## Return the percent-encoded query without its leading question mark.
+	## Return the percent-encoded query without its leading `?`.
 	##
-	## None and Some("") distinguish no query from a present empty query.
+	## `None` and `Some("")` distinguish no query from a present empty query.
 	query : Url -> [None, Some(Str)]
 	query = |url| url.query
 
-	## Return the percent-encoded fragment without its leading hash.
+	## Return the percent-encoded fragment without its leading `#`.
 	##
-	## None and Some("") distinguish no fragment from a present empty fragment.
+	## `None` and `Some("")` distinguish no fragment from a present empty fragment.
 	fragment : Url -> [None, Some(Str)]
 	fragment = |url| url.fragment
 
@@ -151,17 +164,21 @@ Url :: {
 			fragment: None,
 		}
 
-	## Resolve a strict relative reference or absolute web URL against this URL.
+	## Resolve a strict relative reference or absolute HTTP/HTTPS URL against
+	## this URL.
 	##
-	## Root-relative, path-relative, query-only, and fragment-only references
-	## are supported. Scheme-relative references are rejected.
+	## Root-relative (`/a`), path-relative (`../b`), query-only (`?k=v`),
+	## fragment-only (`#id`), and empty (`""`, keeping path and query while
+	## dropping the fragment) references are supported. Scheme-relative (`//host`)
+	## and non-HTTP(S) scheme references are rejected with `MissingScheme`.
 	resolve : Url, Str -> Try(Url, ParseErr)
 	resolve = |base, reference| resolve_reference(base, reference)
 
 	## Append unencoded path segments.
 	##
-	## Each list item is one segment, so slash characters inside an item are
-	## percent-encoded rather than treated as separators.
+	## Each item is percent-encoded as a single segment (so `/` inside an item
+	## becomes `%2F`) and appended before path normalization. Existing query and
+	## fragment are preserved.
 	append_path_segments : Url, List(Str) -> Url
 	append_path_segments = |url, segments| {
 		suffix = Str.join_with(segments.map(percent_encode), "/")
@@ -185,7 +202,7 @@ Url :: {
 		}
 	}
 
-	## Append one application/x-www-form-urlencoded query pair.
+	## Append one `application/x-www-form-urlencoded` query pair.
 	##
 	## Existing parameters, ordering, duplicate names, and the fragment are
 	## preserved.
@@ -208,10 +225,11 @@ Url :: {
 		}
 	}
 
-	## Decode the query into ordered name/value pairs.
+	## Decode the query into ordered `(name, value)` pairs.
 	##
-	## Plus signs decode as spaces, percent escapes decode as UTF-8 bytes,
-	## parameters without equals receive an empty value, and duplicates remain.
+	## `+` decodes as a space, `%XX` escapes decode as UTF-8 bytes, parameters
+	## without `=` receive `""`, duplicates stay in order, and `None` or
+	## `Some("")` returns `[]`.
 	query_pairs : Url -> List((Str, Str))
 	query_pairs = |url|
 		match url.query {
@@ -229,8 +247,9 @@ Url :: {
 
 	## Replace or remove the query.
 	##
-	## Some("") produces a present empty query. The supplied query may contain
-	## Unicode but must otherwise already obey URL query syntax.
+	## `Some("")` produces a present empty query. Non-ASCII bytes are
+	## percent-encoded; `#`, whitespace, control bytes, and invalid `%` escapes
+	## fail with [ParseErr].
 	with_query : Url, [None, Some(Str)] -> Try(Url, ParseErr)
 	with_query = |url, option| {
 		next_query_option =
@@ -256,7 +275,9 @@ Url :: {
 
 	## Replace or remove the fragment.
 	##
-	## Some("") produces a present empty fragment. Unicode is percent-encoded.
+	## `Some("")` produces a present empty fragment. Non-ASCII bytes are
+	## percent-encoded; whitespace, control bytes, and invalid `%` escapes fail
+	## with [ParseErr].
 	with_fragment : Url, [None, Some(Str)] -> Try(Url, ParseErr)
 	with_fragment = |url, option| {
 		next_fragment_option =

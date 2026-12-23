@@ -1,5 +1,5 @@
 use core::mem::ManuallyDrop;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
 use crate::roc_platform_abi::*;
@@ -13,9 +13,10 @@ type HttpHeader = HostHttpSendRequestArg0Headers;
 type HttpResult = HostHttpSendRequestResult;
 type HttpResultPayload = HostHttpSendRequestResultPayload;
 type HttpResultTag = HostHttpSendRequestResultTag;
-type HttpTransportErr = BadBodyOrInterruptedOrNetworkErrorOrOtherOrTimeout;
-type HttpTransportErrPayload = BadBodyOrInterruptedOrNetworkErrorOrOtherOrTimeoutPayload;
-type HttpTransportErrTag = BadBodyOrInterruptedOrNetworkErrorOrOtherOrTimeoutTag;
+type HttpTransportErr = BadBodyOrBadPemOrInterruptedOrNetworkErrorOrOtherOrTimeoutOrTlsErr;
+type HttpTransportErrPayload =
+    BadBodyOrBadPemOrInterruptedOrNetworkErrorOrOtherOrTimeoutOrTlsErrPayload;
+type HttpTransportErrTag = BadBodyOrBadPemOrInterruptedOrNetworkErrorOrOtherOrTimeoutOrTlsErrTag;
 
 // Deliberately a `static`, so this runtime is never dropped.
 //
@@ -196,7 +197,9 @@ fn build_roc_headers(pairs: &[(String, String)], roc_host: &RocHost) -> RocList<
     list
 }
 
-fn https_connector() -> hyper_rustls::HttpsConnector<
+fn https_connector(
+    config: Arc<rustls::ClientConfig>,
+) -> hyper_rustls::HttpsConnector<
     hyper_util::client::legacy::connect::HttpConnector<crate::dns::HttpResolver>,
 > {
     let mut http = hyper_util::client::legacy::connect::HttpConnector::new_with_resolver(
@@ -204,7 +207,7 @@ fn https_connector() -> hyper_rustls::HttpsConnector<
     );
     http.enforce_http(false);
     hyper_rustls::HttpsConnectorBuilder::new()
-        .with_webpki_roots()
+        .with_tls_config(rustls::ClientConfig::clone(&config))
         .https_or_http()
         .enable_http1()
         .wrap_connector(http)
@@ -216,7 +219,7 @@ async fn async_send_request(request: HyperRequest, roc_host: &RocHost) -> HttpRe
     use hyper_util::rt::TokioExecutor;
 
     let client: Client<_, http_body_util::Full<bytes::Bytes>> =
-        Client::builder(TokioExecutor::new()).build(https_connector());
+        Client::builder(TokioExecutor::new()).build(https_connector(crate::tls::default_config()));
 
     match client.request(request).await {
         Ok(response) => {
@@ -309,6 +312,14 @@ enum Failure {
     Timeout,
     BadBody,
     Other(String),
+    /// A failed TLS handshake with `host`, the hop that was being sent.
+    Tls {
+        host: String,
+        reason: crate::tls::Reason,
+        detail: String,
+    },
+    /// Unusable `AddPem` roots, found before anything was sent.
+    BadPem(String),
 }
 
 impl Failure {
@@ -318,8 +329,48 @@ impl Failure {
             Failure::Timeout => http_err_timeout(),
             Failure::BadBody => http_err_bad_body(),
             Failure::Other(message) => http_err_other(message, roc_host),
+            Failure::Tls {
+                host,
+                reason,
+                detail,
+            } => HttpTransportErr {
+                payload: HttpTransportErrPayload {
+                    tls_err: ManuallyDrop::new(crate::tls::tls_err_to_roc(
+                        host, *reason, detail, roc_host,
+                    )),
+                },
+                tag: HttpTransportErrTag::TlsErr,
+            },
+            Failure::BadPem(message) => HttpTransportErr {
+                payload: HttpTransportErrPayload {
+                    bad_pem: ManuallyDrop::new(RocStr::from_str(message, roc_host)),
+                },
+                tag: HttpTransportErrTag::BadPem,
+            },
         }
     }
+
+    /// A TLS failure on the way to `host`.
+    fn tls(host: &str, failure: crate::tls::TlsFailure) -> Self {
+        match failure {
+            crate::tls::TlsFailure::Handshake { reason, detail } => Failure::Tls {
+                host: host.to_string(),
+                reason,
+                detail,
+            },
+            crate::tls::TlsFailure::BadPem(message) => Failure::BadPem(message),
+        }
+    }
+}
+
+/// The host a request is sent to, as `Tcp.connect_tls!` would be given it: an IPv6 address
+/// without its URI brackets.
+fn request_host(request: &HyperRequest) -> String {
+    let host = request.uri().host().unwrap_or_default();
+    host.strip_prefix('[')
+        .and_then(|inner| inner.strip_suffix(']'))
+        .unwrap_or(host)
+        .to_string()
 }
 
 /// Poll cancellation, then the clock, then readiness. `tokio::time::timeout`
@@ -640,7 +691,9 @@ impl StreamingHead {
 /// `async_send_request`'s, so all entry points put the same request on the
 /// wire. Without a pool the connection is not kept for a later request: it
 /// closes when its response is finished with.
-fn streaming_client() -> hyper_util::client::legacy::Client<
+fn streaming_client(
+    config: Arc<rustls::ClientConfig>,
+) -> hyper_util::client::legacy::Client<
     hyper_rustls::HttpsConnector<
         hyper_util::client::legacy::connect::HttpConnector<crate::dns::HttpResolver>,
     >,
@@ -648,7 +701,7 @@ fn streaming_client() -> hyper_util::client::legacy::Client<
 > {
     hyper_util::client::legacy::Client::builder(hyper_util::rt::TokioExecutor::new())
         .pool_max_idle_per_host(0)
-        .build(https_connector())
+        .build(https_connector(config))
 }
 
 /// Send `request` and wait for the status and headers.
@@ -666,13 +719,27 @@ fn send_streaming(
         0 => None,
         ms => Instant::now().checked_add(Duration::from_millis(ms)),
     };
-    send_streaming_at(request, idle_timeout, deadline)
+    send_streaming_at(
+        request,
+        idle_timeout,
+        deadline,
+        crate::tls::default_config(),
+    )
+}
+
+/// A failed `client.request` to `host`: a TLS handshake failure names its cause.
+fn client_failure(error: &hyper_util::client::legacy::Error, host: &str) -> Failure {
+    match crate::tls::rustls_error_in(error) {
+        Some(tls) => Failure::tls(host, crate::tls::TlsFailure::from_rustls(tls)),
+        None => Failure::Other(error.to_string()),
+    }
 }
 
 fn send_streaming_at(
     request: HyperRequest,
     idle_timeout: Option<Duration>,
     deadline: Option<Instant>,
+    config: Arc<rustls::ClientConfig>,
 ) -> Result<(StreamingHead, StreamingBody), Failure> {
     if crate::signals::is_pending() {
         return Err(Failure::Interrupted);
@@ -683,12 +750,13 @@ fn send_streaming_at(
     let now = Instant::now();
     let budget = wait_budget(idle_timeout, deadline, now).map_err(|()| Failure::Timeout)?;
     let until = budget.and_then(|budget| now.checked_add(budget));
+    let host = request_host(&request);
 
     let response = TOKIO_RUNTIME
-        .block_on(async { await_io(until, streaming_client().request(request)).await });
+        .block_on(async { await_io(until, streaming_client(config).request(request)).await });
     let response = match response {
         Ok(Ok(response)) => response,
-        Ok(Err(error)) => return Err(Failure::Other(error.to_string())),
+        Ok(Err(error)) => return Err(client_failure(&error, &host)),
         Err(failure) => {
             settle();
             return Err(failure);
@@ -753,8 +821,19 @@ pub extern "C" fn hosted_http_send_streaming(
     request: HostHttpSendStreamingArg0,
     idle_timeout: AfterOrNoTimeout,
     deadline: AtOrNoTimeout,
+    trust: AddPemOrDangerAcceptInvalidCertsOrDefault,
 ) -> HostHttpSendStreamingResult {
-    let roc_host = roc_host();
+    http_send_streaming(request, idle_timeout, deadline, trust, roc_host())
+}
+
+fn http_send_streaming(
+    request: HostHttpSendStreamingArg0,
+    idle_timeout: AfterOrNoTimeout,
+    deadline: AtOrNoTimeout,
+    trust: AddPemOrDangerAcceptInvalidCertsOrDefault,
+    roc_host: &RocHost,
+) -> HostHttpSendStreamingResult {
+    let trust = crate::tls::Trust::from_roc(trust, roc_host);
     let deadline = monotonic_instant(deadline);
     let idle_timeout = idle_duration(idle_timeout);
 
@@ -762,9 +841,11 @@ pub extern "C" fn hosted_http_send_streaming(
     let hyper_request = build_hyper_request((&request).into());
     unsafe { request.decref(roc_host) };
 
-    let sent = hyper_request
-        .map_err(Failure::Other)
-        .and_then(|request| send_streaming_at(request, idle_timeout, deadline));
+    let sent = hyper_request.map_err(Failure::Other).and_then(|request| {
+        let config = crate::tls::client_config(&trust)
+            .map_err(|failure| Failure::tls(&request_host(&request), failure))?;
+        send_streaming_at(request, idle_timeout, deadline, config)
+    });
     let (head, body) = match sent {
         Ok(sent) => sent,
         Err(failure) => return streaming_err(&failure, roc_host),
@@ -872,7 +953,7 @@ pub unsafe extern "C" fn hosted_http_read_body(
 // rebuild the hop it is on.
 // ----------------------------------------------------------------------------
 
-type SendResult = Result<hyper::Response<hyper::body::Incoming>, hyper_util::client::legacy::Error>;
+type SendResult = Result<hyper::Response<hyper::body::Incoming>, Failure>;
 
 enum PendingState {
     /// The request is in flight, or its result, with the time it came, waits
@@ -899,6 +980,8 @@ pub struct PendingResponse {
     idle_timeout: Option<Duration>,
     /// The `Request` timeout, fixed at `Http.start!` for every hop and the body.
     deadline: Option<Instant>,
+    /// Which server certificates every hop accepts.
+    trust: crate::tls::Trust,
     /// When the status and headers of the current hop must have arrived.
     head_until: Option<Instant>,
     /// The status and `Location` of each redirect followed so far, in order.
@@ -940,11 +1023,16 @@ async fn give_up_at(until: Option<Instant>) {
 }
 
 impl PendingResponse {
-    fn new(idle_timeout: Option<Duration>, deadline: Option<Instant>) -> Self {
+    fn new(
+        idle_timeout: Option<Duration>,
+        deadline: Option<Instant>,
+        trust: crate::tls::Trust,
+    ) -> Self {
         Self {
             state: PendingState::Closed,
             idle_timeout,
             deadline,
+            trust,
             head_until: None,
             redirects: Vec::new(),
             host: resources::make_host(),
@@ -965,6 +1053,9 @@ impl PendingResponse {
         request: Result<HyperRequest, String>,
     ) -> Result<tokio::task::JoinHandle<(Instant, SendResult)>, Failure> {
         let request = request.map_err(Failure::Other)?;
+        let host = request_host(&request);
+        let config = crate::tls::client_config(&self.trust)
+            .map_err(|failure| Failure::tls(&host, failure))?;
         // As in `send_streaming_at`: nothing is sent once a timeout has expired.
         if self.idle_timeout == Some(Duration::ZERO) {
             return Err(Failure::Timeout);
@@ -974,8 +1065,11 @@ impl PendingResponse {
             wait_budget(self.idle_timeout, self.deadline, now).map_err(|()| Failure::Timeout)?;
         self.head_until = budget.and_then(|budget| now.checked_add(budget));
         let task = TOKIO_RUNTIME.spawn(async move {
-            let sent = streaming_client().request(request).await;
-            (Instant::now(), sent)
+            let sent = streaming_client(config).request(request).await;
+            (
+                Instant::now(),
+                sent.map_err(|error| client_failure(&error, &host)),
+            )
         });
         // Put the request on its way (connect, write what fits) without waiting.
         settle();
@@ -1029,10 +1123,8 @@ impl PendingResponse {
                         self.fail(Failure::Other(error.to_string())),
                     ));
                 }
-                Ok(Some(Ok((_, Err(error))))) => {
-                    return Err(PendingErr::Failed(
-                        self.fail(Failure::Other(error.to_string())),
-                    ));
+                Ok(Some(Ok((_, Err(failure))))) => {
+                    return Err(PendingErr::Failed(self.fail(failure)));
                 }
                 Ok(Some(Ok((at, Ok(response))))) => PendingState::Arrived { at, response },
             };
@@ -1143,15 +1235,21 @@ pub extern "C" fn hosted_http_start(
     request: HostHttpStartArg0,
     idle_timeout: AfterOrNoTimeout,
     deadline: AtOrNoTimeout,
+    trust: AddPemOrDangerAcceptInvalidCertsOrDefault,
 ) -> HostHttpStartResult {
     let roc_host = roc_host();
+    let trust = crate::tls::Trust::from_roc(trust, roc_host);
     // The hyper request copies what it needs, so the Roc values can go.
     let hyper_request = build_hyper_request((&request).into());
     unsafe { request.decref(roc_host) };
 
     // Make the handle before anything is sent, so that a failure to make it
     // sends nothing.
-    let pending = PendingResponse::new(idle_duration(idle_timeout), monotonic_instant(deadline));
+    let pending = PendingResponse::new(
+        idle_duration(idle_timeout),
+        monotonic_instant(deadline),
+        trust,
+    );
     let handle = match resources::box_resource(pending, roc_host) {
         Ok(handle) => handle,
         Err(error) => {
@@ -1369,7 +1467,7 @@ mod tests {
         TOKIO_RUNTIME.block_on(async {
             let client: hyper_util::client::legacy::Client<_, http_body_util::Full<bytes::Bytes>> =
                 hyper_util::client::legacy::Client::builder(hyper_util::rt::TokioExecutor::new())
-                    .build(https_connector());
+                    .build(https_connector(crate::tls::default_config()));
             let request = hyper::Request::builder()
                 .uri(format!("https://localhost:{}/", address.port()))
                 .body(http_body_util::Full::new(bytes::Bytes::new()))
@@ -2242,7 +2340,7 @@ mod tests {
         idle_timeout: Option<Duration>,
         deadline: Option<Instant>,
     ) -> PendingResponse {
-        let mut pending = PendingResponse::new(idle_timeout, deadline);
+        let mut pending = PendingResponse::new(idle_timeout, deadline, crate::tls::Trust::Default);
         pending.send(Ok(get_request(uri)));
         pending
     }
@@ -2658,7 +2756,7 @@ mod tests {
         );
 
         // A request that could not be built fails the same way.
-        let mut pending = PendingResponse::new(None, None);
+        let mut pending = PendingResponse::new(None, None, crate::tls::Trust::Default);
         pending.send(Err("invalid HTTP method".into()));
         assert_eq!(
             pending.wait(None).err(),
@@ -2745,6 +2843,7 @@ mod tests {
                 let mut pending = PendingResponse::new(
                     Some(Duration::from_secs(5)),
                     Some(Instant::now() + Duration::from_secs(5)),
+                    crate::tls::Trust::Default,
                 );
                 pending.send(build(uri, headers));
                 let (head, body) = ready(pending.wait(within_seconds(5)));
@@ -2794,6 +2893,246 @@ mod tests {
         assert!(
             exited,
             "a thread that used the HTTP runtime hung on exit while a blocking task was running"
+        );
+    }
+
+    // ---- TLS trust -----------------------------------------------------------
+
+    use crate::tls::{
+        client_config,
+        testing::{server_config, LOCALHOST_PEM},
+        Reason, Trust,
+    };
+
+    /// An HTTPS server for one connection, bound to `host`. It answers any
+    /// request with `200` and `ok`. A client that rejects the certificate ends
+    /// the connection during the handshake, which the server tolerates.
+    fn https_server(host: &str) -> (u16, thread::JoinHandle<()>) {
+        let listener = TcpListener::bind((host, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = thread::spawn(move || {
+            let (socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            socket
+                .set_write_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let connection = rustls::ServerConnection::new(server_config()).unwrap();
+            let mut tls = rustls::StreamOwned::new(connection, socket);
+            let mut head = Vec::new();
+            let mut byte = [0u8];
+            while !head.ends_with(b"\r\n\r\n") {
+                match tls.read(&mut byte) {
+                    Ok(1) => head.push(byte[0]),
+                    _ => return,
+                }
+            }
+            let _ = tls
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+            let _ = tls.flush();
+            tls.conn.send_close_notify();
+            let _ = tls.flush();
+        });
+        (port, server)
+    }
+
+    fn https_request(host: &str, port: u16) -> HyperRequest {
+        hyper::Request::builder()
+            .uri(format!("https://{host}:{port}/"))
+            .body(http_body_util::Full::default())
+            .unwrap()
+    }
+
+    /// Send one request with `trust` to a fresh HTTPS server at `host`.
+    fn https_get(host: &str, trust: &Trust) -> Result<(StreamingHead, StreamingBody), Failure> {
+        let (port, server) = https_server(host);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let sent = send_streaming_at(
+            https_request(host, port),
+            None,
+            Some(deadline),
+            client_config(trust).unwrap(),
+        );
+        // A rejected certificate may leave the server without a request to read.
+        let sent = sent.map(|(head, mut body)| {
+            assert_eq!(drain(&mut body), b"ok");
+            (head, body)
+        });
+        server.join().unwrap();
+        sent
+    }
+
+    /// The host and reason of a failed handshake.
+    fn failure_of(result: Result<(StreamingHead, StreamingBody), Failure>) -> (String, Reason) {
+        match result {
+            Err(Failure::Tls { host, reason, .. }) => (host, reason),
+            Err(Failure::Other(message)) => panic!("expected a TLS failure, got Other({message})"),
+            Err(_) => panic!("expected a TLS failure, got another failure"),
+            Ok((head, _)) => panic!("expected a TLS failure, got status {}", head.status),
+        }
+    }
+
+    #[test]
+    fn https_uses_the_requested_trust() {
+        // Added roots trust the localhost certificate.
+        let (head, _) = https_get("localhost", &Trust::AddPem(LOCALHOST_PEM.to_vec())).unwrap();
+        assert_eq!(head.status, 200);
+
+        // The default roots do not, and the failure names its cause rather
+        // than arriving as `Failure::Other`.
+        assert_eq!(
+            failure_of(https_get("localhost", &Trust::Default)),
+            ("localhost".to_string(), Reason::UnknownIssuer)
+        );
+
+        let (head, _) = https_get("localhost", &Trust::DangerAcceptInvalidCerts).unwrap();
+        assert_eq!(head.status, 200);
+    }
+
+    #[test]
+    fn https_checks_the_name_the_url_gives() {
+        // The certificate is for `localhost` only, so its address does not match,
+        // however much the roots are trusted.
+        let pem = Trust::AddPem(LOCALHOST_PEM.to_vec());
+        assert_eq!(
+            failure_of(https_get("127.0.0.1", &pem)),
+            ("127.0.0.1".to_string(), Reason::NameMismatch)
+        );
+        let (head, _) = https_get("127.0.0.1", &Trust::DangerAcceptInvalidCerts).unwrap();
+        assert_eq!(head.status, 200);
+    }
+
+    #[test]
+    fn tls_failures_cross_as_transport_tls_err_or_bad_pem() {
+        let host = crate::resources::make_host();
+
+        let error = Failure::Tls {
+            host: "::1".into(),
+            reason: Reason::Expired,
+            detail: "certificate expired".into(),
+        }
+        .to_roc(&host);
+        assert_eq!(error.tag, HttpTransportErrTag::TlsErr);
+        let tls_err = unsafe { ManuallyDrop::into_inner(error.payload.tls_err) };
+        assert_eq!(tls_err.host.as_str(), "::1");
+        assert_eq!(tls_err.reason, TlsReason::Expired);
+        assert_eq!(tls_err.detail.as_str(), "certificate expired");
+        unsafe {
+            tls_err.host.decref(&host);
+            tls_err.detail.decref(&host);
+        }
+
+        let error = Failure::BadPem("no CERTIFICATE section found".into()).to_roc(&host);
+        assert_eq!(error.tag, HttpTransportErrTag::BadPem);
+        let message = unsafe { ManuallyDrop::into_inner(error.payload.bad_pem) };
+        assert_eq!(message.as_str(), "no CERTIFICATE section found");
+        unsafe { message.decref(&host) };
+
+        // The URI's brackets are not part of an IPv6 host.
+        let request = |uri: &str| hyper::Request::get(uri).body(Default::default()).unwrap();
+        assert_eq!(request_host(&request("https://[::1]:9443/")), "::1");
+        assert_eq!(request_host(&request("https://localhost/")), "localhost");
+    }
+
+    /// Call `http_send_streaming` with a GET of `uri` and no timeouts.
+    fn hosted_get(uri: &str, trust: Trust, host: &RocHost) -> HostHttpSendStreamingResult {
+        let request = HostHttpSendStreamingArg0 {
+            timeout_ms: 0,
+            body: roc_u8_list_from_slice(b"", host),
+            headers: build_roc_headers(&[], host),
+            method_ext: RocStr::from_str("", host),
+            uri: RocStr::from_str(uri, host),
+            method: 3,
+        };
+        let trust = match trust {
+            Trust::AddPem(pem) => AddPemOrDangerAcceptInvalidCertsOrDefault {
+                payload: AddPemOrDangerAcceptInvalidCertsOrDefaultPayload {
+                    add_pem: ManuallyDrop::new(roc_u8_list_from_slice(&pem, host)),
+                },
+                tag: AddPemOrDangerAcceptInvalidCertsOrDefaultTag::AddPem,
+            },
+            Trust::DangerAcceptInvalidCerts => AddPemOrDangerAcceptInvalidCertsOrDefault {
+                payload: AddPemOrDangerAcceptInvalidCertsOrDefaultPayload {
+                    danger_accept_invalid_certs: [],
+                },
+                tag: AddPemOrDangerAcceptInvalidCertsOrDefaultTag::DangerAcceptInvalidCerts,
+            },
+            Trust::Default => AddPemOrDangerAcceptInvalidCertsOrDefault {
+                payload: AddPemOrDangerAcceptInvalidCertsOrDefaultPayload { default: [] },
+                tag: AddPemOrDangerAcceptInvalidCertsOrDefaultTag::Default,
+            },
+        };
+        http_send_streaming(
+            request,
+            AfterOrNoTimeout {
+                payload: AfterOrNoTimeoutPayload { no_timeout: [] },
+                tag: AfterOrNoTimeoutTag::NoTimeout,
+            },
+            AtOrNoTimeout {
+                payload: AtOrNoTimeoutPayload { no_timeout: [] },
+                tag: AtOrNoTimeoutTag::NoTimeout,
+            },
+            trust,
+            host,
+        )
+    }
+
+    /// The tag of a failed send, and for `TlsErr` its host and reason, releasing the result.
+    fn hosted_err(
+        result: HostHttpSendStreamingResult,
+        host: &RocHost,
+    ) -> (HttpTransportErrTag, Option<(String, TlsReason)>) {
+        assert_eq!(result.tag, HostHttpSendStreamingResultTag::Err);
+        let error = unsafe { result.borrow_payload_err_unchecked() };
+        let tls = (error.tag == HttpTransportErrTag::TlsErr).then(|| {
+            let tls_err = unsafe { &error.payload.tls_err };
+            (tls_err.host.as_str().to_string(), tls_err.reason)
+        });
+        let tag = error.tag;
+        unsafe { result.decref(host) };
+        (tag, tls)
+    }
+
+    #[test]
+    fn hosted_send_streaming_applies_the_trust_it_is_given() {
+        let host = crate::resources::make_host();
+        let (port, server) = https_server("localhost");
+        let uri = format!("https://localhost:{port}/");
+        let result = hosted_get(&uri, Trust::AddPem(LOCALHOST_PEM.to_vec()), &host);
+        assert_eq!(result.tag, HostHttpSendStreamingResultTag::Ok);
+        assert_eq!(unsafe { result.borrow_payload_ok_unchecked() }.status, 200);
+        unsafe { result.decref(&host) };
+        server.join().unwrap();
+
+        let (port, server) = https_server("localhost");
+        let uri = format!("https://localhost:{port}/");
+        assert_eq!(
+            hosted_err(hosted_get(&uri, Trust::Default, &host), &host),
+            (
+                HttpTransportErrTag::TlsErr,
+                Some(("localhost".to_string(), TlsReason::UnknownIssuer))
+            )
+        );
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn unusable_pem_fails_before_any_connection() {
+        // Nothing listens here, and the URL is plain HTTP: the PEM is still
+        // reported, so a bad CA file does not hide behind an `http://` setup.
+        let host = crate::resources::make_host();
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        let result = hosted_get(
+            &format!("http://127.0.0.1:{port}/"),
+            Trust::AddPem(b"not a certificate".to_vec()),
+            &host,
+        );
+        assert_eq!(
+            hosted_err(result, &host),
+            (HttpTransportErrTag::BadPem, None)
         );
     }
 }

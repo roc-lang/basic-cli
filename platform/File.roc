@@ -6,7 +6,7 @@ import IOErr
 ## Read file bytes incrementally, seek within files, and write to a file
 ## piece by piece.
 ##
-## Whole-file operations and filesystem metadata are available on [`Path`](Path).
+## Whole-file operations and filesystem metadata are available on [Path].
 File :: [].{
 
 	## A byte offset from the start, current logical position, or end of a file.
@@ -19,10 +19,13 @@ File :: [].{
 	## whether of lines, delimited bytes or binary data, continues where the
 	## previous one stopped.
 	##
-	## Every read ends the same way: once all data has been returned, the next
-	## read is `Err(EndOfInput)`. An empty `Ok` is real data, such as an empty
-	## line. A read may be repeated after `EndOfInput`; if the file has grown
-	## it returns the new data.
+	## Once all data has been returned, [`read_up_to!`](#File.Reader.read_up_to!),
+	## [`read_until!`](#File.Reader.read_until!), and
+	## [`read_line!`](#File.Reader.read_line!) return `Err(EndOfInput)`, while
+	## [`read_exactly!`](#File.Reader.read_exactly!) returns
+	## `Err(UnexpectedEndOfInput)`. An empty `Ok` is real data, such as an empty
+	## line. A read may be repeated after `EndOfInput`; if the file has grown, it
+	## returns the new data.
 	Reader :: { host : Resource.FileReader }.{
 
 		# A tag union that crosses the host boundary is closed by design, so
@@ -30,7 +33,7 @@ File :: [].{
 		# gives callers an open union, which `?` can combine with other error
 		# types however the method is called.
 
-		## Render the reader without exposing its host handle.
+		## Format the reader as an opaque debug string.
 		to_inspect : Reader -> Str
 		to_inspect = |_| "File.Reader(<opaque>)"
 
@@ -64,7 +67,7 @@ File :: [].{
 		## a delimiter, and the read after that is `Err(EndOfInput)`. So the
 		## result is never empty, and its last byte shows whether the delimiter
 		## arrived: to follow a growing file line by line, use
-		## `reader.read_until!('\n')` rather than [read_line!].
+		## `reader.read_until!('\n')` instead of [`read_line!`](#File.Reader.read_line!).
 		read_until! : Reader, U8 => Try(List(U8), [EndOfInput, FileErr(IOErr)])
 		read_until! = |reader, delimiter|
 			match Host.file_read_until!(reader.host, delimiter) {
@@ -98,24 +101,28 @@ File :: [].{
 				.map_err(|FileErr(err)| FileErr(err))
 
 		## Move the shared cursor and return its new absolute byte position.
+		##
 		## Seeking past EOF does not extend the file. Invalid offsets and sources
-		## that cannot seek report FileErr. A failed seek need not restore the cursor.
-		## Aliases of this reader observe the same cursor.
+		## that cannot seek return `FileErr`. A failed seek does not guarantee
+		## the cursor stays at its previous position. Aliases of this reader
+		## share the same cursor.
 		seek! : Reader, SeekFrom => Try(U64, [FileErr(IOErr)])
 		seek! = |reader, from|
 			Host.file_reader_seek!(reader.host, from)
 				.map_err(|FileErr(err)| FileErr(err))
 
-		## Lazily read this reader a line at a time, as [read_line!] does.
+		## Lazily read this reader one line at a time, using
+		## [`read_line!`](#File.Reader.read_line!).
 		##
-		## Building the stream reads nothing. The stream ends at the end of the
-		## file. A `BadUtf8` item concerns one line, and the stream continues
-		## with the next. A `FileErr` item is the last one; the reader stays
-		## usable and a new stream may be started.
+		## Building the stream reads nothing. The stream ends at EOF. A `BadUtf8`
+		## item applies to one line and the stream continues with the next. A
+		## `FileErr` item ends the stream; the reader stays usable and a new
+		## stream can be started.
 		##
-		## Each item is one read from the shared cursor and the stream holds no
-		## data of its own, so it can be mixed with [seek!], [position!] and
-		## the other reads, and leaving the loop early loses nothing.
+		## Each item performs one read from the shared cursor and the stream
+		## holds no data of its own, so it can be mixed with
+		## [`seek!`](#File.Reader.seek!), [`position!`](#File.Reader.position!),
+		## and other reads, and leaving the loop early loses nothing.
 		##
 		## ```roc
 		## for! item in reader.lines() {
@@ -149,13 +156,15 @@ File :: [].{
 			)
 
 		## Lazily read this reader as non-empty chunks of at most 64 KiB.
-		## Chunk boundaries do not correspond to records, newlines, or text
-		## encoding boundaries. For a chosen size, call [read_up_to!] in a loop.
+		## Chunk boundaries do not align with records, newlines, or UTF-8
+		## character boundaries. For a custom chunk size, call
+		## [`read_up_to!`](#File.Reader.read_up_to!) in a loop.
 		##
-		## Building the stream reads nothing; each item is one read from the
-		## shared cursor. The stream ends at the end of the file. A `FileErr`
-		## item is the last one; the reader stays usable and a new stream may be
-		## started, for example after a [seek!]. Retained chunks remain valid.
+		## Building the stream reads nothing; each item performs one read from
+		## the shared cursor. The stream ends at EOF. A `FileErr` item ends the
+		## stream; the reader stays usable and a new stream can be started, for
+		## example after a [`seek!`](#File.Reader.seek!). Retained chunks remain
+		## valid.
 		##
 		## ```roc
 		## for! item in reader.chunks() {
@@ -187,32 +196,43 @@ File :: [].{
 			)
 	}
 
-	## What opening a [Writer] does to the file at the path.
+	## What opening a [Writer] does to the file at the path. Missing parent
+	## directories are not created in any mode.
 	##
-	## - `Truncate` creates the file, or empties it if it exists.
-	## - `Append` creates the file if it is missing and keeps what it holds;
-	##   every write goes to the end.
+	## - `Truncate` creates the file, or empties an existing regular file.
+	## - `Append` creates the file if missing and keeps existing data; every
+	##   write goes to the end.
 	## - `RequireNew` creates the file and fails with `AlreadyExists` if
-	##   anything is at the path.
+	##   anything (including a directory or dangling symlink) is at the path.
 	WriteMode : [Truncate, Append, RequireNew]
 
-	## Explicit access policies apply only when a regular file is newly created.
-	## OwnerOnly grants the owner read/write and others no access; PublicRead
-	## additionally grants everyone read. Both replace inherited ACL grants.
-	## Existing files keep their permissions. Use RequireNew with OwnerOnly for
-	## secrets. Filesystems that cannot enforce a policy return Unsupported.
+	## Creation permissions for a [Writer].
+	##
+	## Explicit policies (`OwnerOnly`, `PublicRead`) apply only when a regular
+	## file is newly created; existing files keep their permissions.
+	##
+	## - `Default` uses operating-system default permissions and permits writing
+	##   to non-regular files such as devices or FIFOs.
+	## - `OwnerOnly` grants the owner read/write and others no access.
+	## - `PublicRead` additionally grants everyone read.
+	##
+	## Explicit policies replace inherited ACL grants, reject non-regular files
+	## and Windows alternate data streams with `InvalidInput`, and return
+	## `Unsupported` on filesystems that cannot enforce them. Pair `RequireNew`
+	## with `OwnerOnly` when creating files for secrets.
 	WriterOptions := { create_permissions : [Default, OwnerOnly, PublicRead] ?? Default }
 
 	## A buffered file writer.
 	##
-	## Written bytes are held in a buffer in the host and reach the operating
-	## system when the buffer fills and on [flush!]. A write accepts all of
-	## its bytes or fails. Copies of a writer share one file and one buffer.
+	## Written bytes are held in an internal buffer and sent to the operating
+	## system when the buffer fills and on [`flush!`](#File.Writer.flush!). A
+	## write accepts all of its bytes or fails. Copies of a writer share one
+	## file and one buffer.
 	##
 	## There is no `close!`: the file is closed when the last reference to the
-	## writer is released. Bytes still buffered then are written, but a
-	## failure to write them cannot be reported, so call [flush!] after the
-	## last write, or use [File.with_writer!], which does it for you.
+	## writer is released. Buffered bytes are flushed then, but a flush failure
+	## on release cannot be reported, so call [`flush!`](#File.Writer.flush!)
+	## after the last write or use [`File.with_writer!`](#File.with_writer!).
 	Writer :: { host : Resource.FileWriter }.{
 
 		# A tag union that crosses the host boundary is closed by design, so
@@ -220,7 +240,7 @@ File :: [].{
 		# gives callers an open union, which `?` can combine with other error
 		# types however the method is called.
 
-		## Render the writer without exposing its host handle.
+		## Format the writer as an opaque debug string.
 		to_inspect : Writer -> Str
 		to_inspect = |_| "File.Writer(<opaque>)"
 
@@ -244,10 +264,9 @@ File :: [].{
 		## chunks before it have been written. A failed write is `FileErr`.
 		## Nothing is flushed at the end.
 		##
-		## Any stream of byte chunks will do: `reader.chunks()`,
-		## `Stdin.chunks()`, the `response.chunks()` of an
-		## [Http.send_streaming!](Http.send_streaming!) response, or a stream
-		## mapped from one of them.
+		## Any stream of byte chunks works: `reader.chunks()`, `Stdin.chunks()`,
+		## `response.chunks()` from [`Http.send_streaming!`](../Http/#Http.send_streaming!),
+		## or a stream mapped from one of them.
 		##
 		## ```roc
 		## reader = File.open_reader!(source)?
@@ -277,10 +296,10 @@ File :: [].{
 				.map_err(|FileErr(err)| FileErr(err))
 	}
 
-	## Open a file for buffered reading using the default buffer capacity.
+	## Open a file for buffered reading using the default 8 KiB buffer capacity.
 	##
-	## Failing to open reports the path, using the same `PathErr` as the
-	## whole-file operations so both combine in one error type.
+	## Failing to open reports the path in `PathErr`, matching the whole-file
+	## operations on [Path] so both combine in one error type.
 	##
 	## ```roc
 	## reader = File.open_reader!("LICENSE")?
@@ -291,20 +310,22 @@ File :: [].{
 			.map_ok(|reader| Reader.{ host: reader })
 			.map_err(|FileErr(err)| PathErr(err, path))
 
-	## Open a file for buffered reading using a specific buffer capacity.
+	## Open a file for buffered reading with a buffer capacity of `capacity`
+	## bytes. Passing `0` uses the default 8 KiB capacity.
 	open_reader_with_capacity! = |path, capacity|
 		Host.file_open_reader!(Path.to_raw(path), capacity)
 			.map_ok(|reader| Reader.{ host: reader })
 			.map_err(|FileErr(err)| PathErr(err, path))
 
-	## Open a file for buffered writing. The [WriteMode] decides whether
-	## existing data survives, so it has no default.
+	## Open a file for buffered writing. [WriteMode] controls whether existing
+	## data survives, so it has no default. Missing parent directories are not
+	## created.
 	##
-	## Failing to open reports the path, as [File.open_reader!] does.
+	## Failing to open reports the path, like [`File.open_reader!`](#File.open_reader!).
 	##
-	## Prefer [File.with_writer!]: with a writer opened here, a `?` on a write
-	## returns before the final [flush!](File.Writer.flush!), and the failure
-	## of the flush that happens on release is not reported.
+	## Prefer [`File.with_writer!`](#File.with_writer!): with a writer opened
+	## directly, an early `?` skips the final [`flush!`](#File.Writer.flush!),
+	## and any flush failure on release is discarded.
 	##
 	## ```roc
 	## log = File.open_writer!("events.log", Append, {})?
@@ -317,13 +338,13 @@ File :: [].{
 			.map_ok(|writer| Writer.{ host: writer })
 			.map_err(|FileErr(err)| PathErr(err, path))
 
-	## Open a file for writing, run `callback` with the writer, then flush,
-	## whether the callback succeeded or failed.
+	## Open a file for writing, run `callback!` with the writer, and flush
+	## whether the callback succeeds or fails.
 	##
-	## If the callback fails, its error is returned unchanged and a failure of
-	## the flush is discarded. If only the flush fails, that is the `FileErr`.
-	## The file is closed once no reference to the writer remains, normally
-	## when this function returns.
+	## If `callback!` returns `Err`, that error is returned unchanged and any
+	## flush error is discarded. If `callback!` returns `Ok` and the flush
+	## fails, the flush error is returned as `FileErr`. The file closes once no
+	## reference to the writer remains, normally when this function returns.
 	##
 	## ```roc
 	## File.with_writer!("report.csv", Truncate, {}, |writer| {
@@ -334,8 +355,7 @@ File :: [].{
 	##     Ok({})
 	## })?
 	## ```
-	with_writer! :
-		Path, WriteMode, WriterOptions, (Writer => Try(a, [PathErr(IOErr, Path), FileErr(IOErr), ..errs])) => Try(a, [PathErr(IOErr, Path), FileErr(IOErr), ..errs])
+	with_writer! : Path, WriteMode, WriterOptions, (Writer => Try(a, [PathErr(IOErr, Path), FileErr(IOErr), ..errs])) => Try(a, [PathErr(IOErr, Path), FileErr(IOErr), ..errs])
 	with_writer! = |path, mode, options, callback!| {
 		writer = open_writer!(path, mode, options)?
 		match callback!(writer) {

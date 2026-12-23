@@ -123,10 +123,11 @@ jobs:
           fetch-depth: 0
 
       - name: Install Roc
-        uses: roc-lang/setup-roc@cbe782d6f165b89c87d99f50a59ac4f5f73b4427 # ratchet:roc-lang/setup-roc@v0.3.0
+        uses: roc-lang/setup-roc@c4ad532054c48a3a67f9eba42371d9b02e0dee55 # main: extract Windows zips with 7z (#15)
         with:
-          version: nightly-new-compiler
-          nightly-tag: nightly-2026-11-06-34f137a
+          version: nightly
+          nightly-tag: nightly-2026-11-13-03dce41
+          cache: 'false'
 
       - name: Install Zig
         uses: mlugg/setup-zig@8d6198c65fb0feaa111df26e6b467fea8345e46f
@@ -232,10 +233,11 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Install Roc
-        uses: roc-lang/setup-roc@cbe782d6f165b89c87d99f50a59ac4f5f73b4427 # ratchet:roc-lang/setup-roc@v0.3.0
+        uses: roc-lang/setup-roc@c4ad532054c48a3a67f9eba42371d9b02e0dee55 # main: extract Windows zips with 7z (#15)
         with:
-          version: nightly-new-compiler
-          nightly-tag: nightly-2026-11-06-34f137a
+          version: nightly
+          nightly-tag: nightly-2026-11-13-03dce41
+          cache: 'false'
 
       - name: Install Rust
         shell: bash
@@ -277,10 +279,11 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Install Roc
-        uses: roc-lang/setup-roc@cbe782d6f165b89c87d99f50a59ac4f5f73b4427 # ratchet:roc-lang/setup-roc@v0.3.0
+        uses: roc-lang/setup-roc@c4ad532054c48a3a67f9eba42371d9b02e0dee55 # main: extract Windows zips with 7z (#15)
         with:
-          version: nightly-new-compiler
-          nightly-tag: nightly-2026-11-06-34f137a
+          version: nightly
+          nightly-tag: nightly-2026-11-13-03dce41
+          cache: 'false'
 
       - name: Create docs staging tree
         run: mkdir -p docs-site
@@ -450,10 +453,11 @@ jobs:
           fetch-depth: 0
 
       - name: Install Roc
-        uses: roc-lang/setup-roc@cbe782d6f165b89c87d99f50a59ac4f5f73b4427 # ratchet:roc-lang/setup-roc@v0.3.0
+        uses: roc-lang/setup-roc@c4ad532054c48a3a67f9eba42371d9b02e0dee55 # main: extract Windows zips with 7z (#15)
         with:
-          version: nightly-new-compiler
-          nightly-tag: nightly-2026-11-06-34f137a
+          version: nightly
+          nightly-tag: nightly-2026-11-13-03dce41
+          cache: 'false'
 
       - name: Download release metadata
         uses: actions/download-artifact@v8

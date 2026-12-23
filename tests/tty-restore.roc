@@ -30,6 +30,10 @@ main! = |args| {
 			enter_raw_mode!()?
 			crash "left in raw mode"
 		}
+		"stack-overflow" => {
+			enter_raw_mode!()?
+			Err(DidNotOverflow(count_down(args.len() + 10_000_000)))
+		}
 		_ => Err(UnknownMode(mode))
 	}
 }
@@ -52,6 +56,10 @@ repeat! = || {
 	Stdout.line!("repeat: ok")?
 	Ok({})
 }
+
+## Not tail recursive, so every call needs its own stack frame.
+count_down : U64 -> U64
+count_down = |n| if (n == 0) 0 else 1 + count_down(n - 1)
 
 ## Without a terminal there is no mode to change, and nothing to revert.
 detached! : () => Try({}, _)

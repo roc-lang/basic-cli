@@ -13,10 +13,10 @@ import File
 ##
 ## There are four ways to run a command:
 ##
-## - [call!] runs it on your terminal and requires it to succeed.
-## - [capture!] requires it to succeed and returns what it printed, as text.
-## - [run!] returns the exit status and the captured output as data.
-## - [spawn!] starts it and returns a [Child] to wait on, read from and write to.
+## - [`call!`](#Cmd.Command.call!) runs it on your terminal and requires it to succeed.
+## - [`capture!`](#Cmd.Command.capture!) requires it to succeed and returns its standard output as text.
+## - [`run!`](#Cmd.Command.run!) returns the exit status and captured output as data.
+## - [`spawn!`](#Cmd.Command.spawn!) starts it and returns a [Child] to wait on, read from, and write to.
 ##
 ## ```roc
 ## Cmd.new("cargo").args(["build", "--release"]).call!()?
@@ -32,19 +32,20 @@ import File
 ## ```
 ##
 ## A caught signal returns `Err(Interrupted)`. Foreground operations kill and
-## reap their child before returning; captured output is discarded. A spawned
-## child remains under caller control when its read, write or wait is interrupted.
+## reap their child before returning, discarding any captured output. A spawned
+## child stays under caller control when a read, write, or wait is interrupted.
 ##
-## Programs and arguments are passed to the operating system as they are: no
-## shell is involved, so spaces, `$FOO` and `*.txt` stay literal.
+## Programs and arguments are passed directly to the operating system without a
+## shell, so spaces, `$FOO`, and `*.txt` stay literal.
 ##
 ## Redirect output directly to disk with `File(path, mode, options)`, using
 ## [File.WriteMode] and [File.WriterOptions]. Files are opened before the child
-## starts; failures are `StartFailed`. Relative paths use the command's working
-## directory. Redirected bytes are neither captured nor queued in memory.
+## starts; open failures return `StartFailed`. Relative paths resolve against
+## the command's working directory. Redirected bytes are neither captured nor
+## queued in memory.
 ##
-## Errors, [Command.to_str] and `Str.inspect` never contain the value of an environment
-## variable, so a command that carries a secret can be logged.
+## Errors, [Command.to_str], and `Str.inspect` never include environment
+## variable values, so commands carrying secrets can be logged safely.
 Cmd :: [].{
 
 	## Where the child's standard input comes from.
@@ -52,9 +53,10 @@ Cmd :: [].{
 	## - `Inherit`: the parent's standard input.
 	## - `Null`: an input that is already at its end.
 	## - `Bytes(bytes)`: the given bytes, after which the input ends.
-	## - `Pipe`: a pipe written with [Child.write_bytes!] and ended with
-	##   [Child.close_stdin!]. Only [spawn!] returns a [Child], so with [call!],
-	##   [capture!] and [run!] it means `Null`.
+	## - `Pipe`: a pipe written with [`Child.write_bytes!`](#Cmd.Child.write_bytes!)
+	##   and ended with [`Child.close_stdin!`](#Cmd.Child.close_stdin!). Only
+	##   [`Command.spawn!`](#Cmd.Command.spawn!) returns a [Child], so with
+	##   `call!`, `capture!`, and `run!` it means `Null`.
 	StdinMode : [Inherit, Null, Bytes(List(U8)), Pipe]
 
 	## Where the child's standard output goes.
@@ -67,15 +69,17 @@ Cmd :: [].{
 	##   child sees a pipe, not a terminal.
 	## - `File(path, mode, options)`: open a file once and write directly to it.
 	##   `MergeWithStdout` shares the same open file, including its append mode.
-	## - `Pipe`: queued as chunks for [Child.read!]. Only [spawn!] returns a
-	##   [Child], so with [call!], [capture!] and [run!] it means `Capture`.
+	## - `Pipe`: queued as chunks for [`Child.read!`](#Cmd.Child.read!). Only
+	##   [`Command.spawn!`](#Cmd.Command.spawn!) returns a [Child], so with
+	##   `call!`, `capture!`, and `run!` it means `Capture`.
 	StdoutMode : [Inherit, InheritStderr, Null, Capture, Tee, Pipe, File(Path, File.WriteMode, File.WriterOptions)]
 
-	## Where the child's standard error goes: the modes of [StdoutMode], or
-	## `MergeWithStdout`, which sends it into the same OS pipe as standard output.
-	## That keeps the order in which the child wrote to the two streams, which two
-	## separate streams cannot. The merged stream follows the standard output
-	## mode and is reported as standard output.
+	## Where the child's standard error goes: any mode of [StdoutMode] (except
+	## `InheritStderr`), or `MergeWithStdout`, which sends standard error into
+	## the same destination as standard output (the same OS pipe, open file, or
+	## `Null`). Sharing one pipe preserves the order in which the child wrote to
+	## both streams. The merged stream follows the standard output mode and is
+	## reported as standard output.
 	StderrMode : [Inherit, Null, Capture, Tee, Pipe, File(Path, File.WriteMode, File.WriterOptions), MergeWithStdout]
 
 	## How a child ended: `Exited(code)` with its exit code, or `Signaled(signal)`
@@ -86,7 +90,10 @@ Cmd :: [].{
 	PartialOutput : { stdout_bytes : List(U8), stderr_bytes : List(U8) }
 
 	## Create a new command with the given program name. Execute it with
-	## [call!], [capture!], [run!] or [spawn!].
+	## [`Command.call!`](#Cmd.Command.call!),
+	## [`Command.capture!`](#Cmd.Command.capture!),
+	## [`Command.run!`](#Cmd.Command.run!), or
+	## [`Command.spawn!`](#Cmd.Command.spawn!).
 	##
 	## ```roc
 	## cmd = Cmd.new("ls")
@@ -110,7 +117,9 @@ Cmd :: [].{
 		manage_tree_value: False,
 	}
 
-	## Run a command with inherited standard streams and require success.
+	## Run a command with inherited standard streams and require exit code 0.
+	## Shorthand for `Cmd.new(program).args(args).call!()`; see
+	## [`Command.call!`](#Cmd.Command.call!).
 	call! : OsStr, List(OsStr) => Try({}, [CmdErr(Err), BadExitStatus(Output), Interrupted])
 	call! = |program, args|
 		match new(program).args(args).call!() {
@@ -120,7 +129,9 @@ Cmd :: [].{
 			Err(BadExitStatus(output)) => Err(BadExitStatus(output))
 		}
 
-	## Run a command successfully and return its standard output as text.
+	## Run a command, require exit code 0, and return its standard output as text.
+	## Shorthand for `Cmd.new(program).args(args).capture!()`; see
+	## [`Command.capture!`](#Cmd.Command.capture!).
 	capture! : OsStr, List(OsStr) => Try(Str, [CmdErr(Err), BadExitStatus(Output), BadUtf8({ problem : Str.Utf8Problem, index : U64 }), Interrupted])
 	capture! = |program, args|
 		match new(program).args(args).capture!() {
@@ -131,7 +142,9 @@ Cmd :: [].{
 			Err(BadUtf8(problem)) => Err(BadUtf8(problem))
 		}
 
-	## Run a command and return its captured output and exit status.
+	## Run a command and return its captured output and exit status. Shorthand
+	## for `Cmd.new(program).args(args).run!()`; see
+	## [`Command.run!`](#Cmd.Command.run!).
 	run! : OsStr, List(OsStr) => Try(Output, [CmdErr(Err), Interrupted])
 	run! = |program, args|
 		match new(program).args(args).run!() {
@@ -140,7 +153,9 @@ Cmd :: [].{
 			Err(Interrupted) => Err(Interrupted)
 		}
 
-	## Start a command with inherited standard streams without waiting.
+	## Start a command with inherited standard streams without waiting. Shorthand
+	## for `Cmd.new(program).args(args).spawn!()`; see
+	## [`Command.spawn!`](#Cmd.Command.spawn!).
 	spawn! : OsStr, List(OsStr) => Try(Child, [CmdErr(Err), Interrupted])
 	spawn! = |program, args|
 		match new(program).args(args).spawn!() {
@@ -151,16 +166,19 @@ Cmd :: [].{
 
 	## Replace this Unix process with an executable at an exact pathname.
 	##
+	## Requires a [System.Unix] witness from
+	## [`System.target!`](../System/#System.target!).
 	## Success never returns and preserves the process ID. The path is relative
-	## to the current directory or absolute; there is no PATH search or implicit
-	## shell. Arguments, environment, working directory and standard streams
-	## keep their native meanings. Arguments do not include the program name.
+	## to the current directory or absolute; there is no `PATH` search or
+	## implicit shell. Arguments, environment, working directory, and standard
+	## streams keep their native meanings. Arguments do not include the program
+	## name.
 	##
 	## This bypasses Roc cleanup: finish buffered writers, transactions, terminal
-	## raw mode and children beforehand when their cleanup matters. Host-owned
-	## close-on-exec descriptors close, and other child processes remain alive.
-	## A pending caught signal prevents replacement. A returned error leaves the
-	## running Roc application available to handle it.
+	## raw mode, and child processes beforehand when their cleanup matters.
+	## Close-on-exec file descriptors close, and existing child processes remain
+	## alive. A pending caught signal prevents replacement. If replacement fails,
+	## the error is returned and the running Roc application stays intact.
 	exec! : System.Unix, Path, List(OsStr) => Try(a, [CmdErr(Err), Interrupted])
 	exec! = |unix, executable, args|
 		match Host.cmd_exec!(unix, Path.to_raw(executable), args.map(OsStr.to_raw)) {
@@ -169,281 +187,16 @@ Cmd :: [].{
 		}
 
 	## A reusable command configuration.
-	Command :: {
-		args : List(OsStr),
-		clear_envs : Bool,
-		envs : List((OsStr, OsStr)),
-		program : OsStr,
-		cwd_value : [Inherit, Dir(Path)],
-		stdin_value : [Unset, Set([Inherit, Null, Bytes(List(U8)), Pipe])],
-		stdout_value : [Unset, Set(StdoutMode)],
-		stderr_value : [Unset, Set(StderrMode)],
-		timeout_value : [NoTimeout, After(Duration)],
-		output_limit_value : [NoLimit, MaxBytes(U64)],
-		pending_limit_value : U64,
-		manage_tree_value : Bool,
-	}.{
-
-		## Add a single argument to the command.
-		## ❗ Shell features like variable substitution (e.g. `$FOO`), glob patterns (e.g. `*.txt`), ... are not available.
-		##
-		## ```roc
-		## cmd = Cmd.new("ls").arg("-l")
-		## ```
-		arg : Command, OsStr -> Command
-		arg = |cmd, a| {
-			..cmd,
-			args: cmd.args.append(a),
-		}
-
-		## Add multiple arguments to the command.
-		## ❗ Shell features like variable substitution (e.g. `$FOO`), glob patterns (e.g. `*.txt`), ... are not available.
-		##
-		## ```roc
-		## cmd = Cmd.new("ls").args(["-l", "-a"])
-		## ```
-		##
-		## For a `List(Str)` use `cmd.args(names.map(OsStr.from_str))`.
-		args : Command, List(OsStr) -> Command
-		args = |cmd, new_args| {
-			..cmd,
-			args: cmd.args.concat(new_args),
-		}
-
-		## Add a single environment variable to the command.
-		##
-		## ```roc
-		## cmd = Cmd.new("env").env("FOO", "bar") # add the environment variable "FOO" with value "bar"
-		## ```
-		env : Command, OsStr, OsStr -> Command
-		env = |cmd, key, value| {
-			{ ..cmd, envs: cmd.envs.append((key, value)) }
-		}
-
-		## Add multiple environment variables to the command.
-		##
-		## ```roc
-		## cmd = Cmd.new("env").envs([("FOO", "bar"), ("BAZ", "qux")])
-		## ```
-		envs : Command, List((OsStr, OsStr)) -> Command
-		envs = |cmd, pairs| { ..cmd, envs: cmd.envs.concat(pairs) }
-
-		## Clear all environment variables before running the command.
-		## Only environment variables added via `env` or `envs` will be available.
-		## Useful if you want a clean command run that does not behave unexpectedly if the user has some env var set.
-		##
-		## ```roc
-		## cmd =
-		##     Cmd.new("env")
-		##         .clear_envs()
-		##         .env("ONLY_THIS", "visible")
-		## ```
-		clear_envs : Command -> Command
-		clear_envs = |cmd| { ..cmd, clear_envs: True }
-
-		## Set the child working directory without changing the parent directory.
-		## Use an absolute executable path or a bare PATH name: resolving a relative
-		## executable against cwd is platform-specific.
-		cwd : Command, Path -> Command
-		cwd = |cmd, path| { ..cmd, cwd_value: Dir(path) }
-
-		## Choose the child's standard input; see [StdinMode].
-		##
-		## When this is not called, [run!] gives the child `Null`, and [call!],
-		## [capture!] and [spawn!] let it inherit the parent's standard input.
-		stdin : Command, StdinMode -> Command
-		stdin = |cmd, mode| { ..cmd, stdin_value: Set(mode) }
-
-		## Choose where the child's standard output goes; see [StdoutMode].
-		##
-		## When this is not called, [run!] and [capture!] capture it, and [call!] and
-		## [spawn!] let it go to the parent's standard output.
-		stdout : Command, StdoutMode -> Command
-		stdout = |cmd, mode| { ..cmd, stdout_value: Set(mode) }
-
-		## Choose where the child's standard error goes; see [StderrMode].
-		##
-		## When this is not called, [run!] captures it, and [call!], [capture!] and
-		## [spawn!] let it go to the parent's standard error.
-		stderr : Command, StderrMode -> Command
-		stderr = |cmd, mode| { ..cmd, stderr_value: Set(mode) }
-
-		## Let the child use the parent's standard input, output and error, however
-		## the command is run. With [run!] this gives the exit status of a command
-		## that prints to the terminal:
-		##
-		## ```roc
-		## status = Cmd.new("roc").args(["check", "main.roc"]).inherit_stdio().run!()?.status
-		## ```
-		inherit_stdio : Command -> Command
-		inherit_stdio = |cmd| { ..cmd, stdin_value: Set(Inherit), stdout_value: Set(Inherit), stderr_value: Set(Inherit) }
-
-		## Stop the command when it has run for longer than `duration`. The deadline
-		## covers the whole run, including reading the rest of its output.
-		##
-		## A command that reaches its deadline is killed, and the result is
-		## `Err(CmdErr(TimedOut(partial)))` with the output captured so far. That is
-		## also what [Child.wait!] and [Child.poll!] return for a child started with
-		## [spawn!]. When `timeout` is not called there is no deadline;
-		## `Duration.zero` expires immediately.
-		timeout : Command, Duration -> Command
-		timeout = |cmd, duration| { ..cmd, timeout_value: After(duration) }
-
-		## Limit how many bytes of standard output and standard error are captured,
-		## counted together. The default is `MaxBytes(16777216)`, 16 MiB.
-		##
-		## A command that prints more is killed, and the result is
-		## `Err(CmdErr(OutputLimitExceeded(partial)))` with the output captured up to
-		## the limit. `NoLimit` captures whatever the command prints.
-		output_limit : Command, [NoLimit, MaxBytes(U64)] -> Command
-		output_limit = |cmd, limit| { ..cmd, output_limit_value: limit }
-
-		## Limit how many bytes of `Pipe` output may wait to be read with
-		## [Child.read!], counted over both streams (default 1 MiB). A child that
-		## gets further ahead of its reader is killed, and [Child.wait!] returns
-		## `Err(CmdErr(OutputLimitExceeded(partial)))`.
-		pending_limit : Command, U64 -> Command
-		pending_limit = |cmd, bytes| { ..cmd, pending_limit_value: bytes }
-
-		## Also terminate descendants on cancellation, using a Unix process group
-		## or Windows Job Object. Disabled by default; descendants must not escape it.
-		manage_tree : Command, Bool -> Command
-		manage_tree = |cmd, enabled| { ..cmd, manage_tree_value: enabled }
-
-		# A tag union that crosses the host boundary is closed by design, so the
-		# four entry points below, like the `Child` methods, rebuild the error they
-		# forward from the host. That gives callers an open union, which `?` can
-		# combine with other error types however the function is called.
-		# `tests/cmd-api.roc` covers the function-value form.
-
-		## Run the command on the parent's terminal and require it to succeed.
-		##
-		## Standard input, output and error are inherited unless the command sets
-		## them. Any status other than exit code 0 is `Err(BadExitStatus(output))`.
-		##
-		## ```roc
-		## Cmd.new("cargo").args(["build", "--release"]).call!()?
-		## ```
-		call! : Command => Try({}, [CmdErr(Err), BadExitStatus(Output), Interrupted])
-		call! = |cmd|
-			match finish!(cmd, Call) {
-				Ok(output) =>
-					match output.require_success() {
-						Ok(_) => Ok({})
-						Err(BadExitStatus(failed)) => Err(BadExitStatus(failed))
-					}
-				Err(CmdErr(err)) => Err(CmdErr(err))
-				Err(Interrupted) => Err(Interrupted)
-			}
-
-		## Run the command, require it to succeed, and return its standard output as
-		## text.
-		##
-		## Standard output is captured unless the command sets it. Standard input and
-		## standard error are inherited unless the command sets them, so warnings
-		## still reach the terminal, as with a shell's `$(..)`. Any status other than
-		## exit code 0 is `Err(BadExitStatus(output))`, and output that is not UTF-8
-		## is `Err(BadUtf8(..))`.
-		##
-		## The text is returned as printed, including a final newline:
-		##
-		## ```roc
-		## sha = Cmd.new("git").args(["rev-parse", "${branch}"]).capture!()?.trim()
-		## ```
-		capture! : Command => Try(Str, [CmdErr(Err), BadExitStatus(Output), BadUtf8({ problem : Str.Utf8Problem, index : U64 }), Interrupted])
-		capture! = |cmd|
-			match finish!(cmd, Capture) {
-				Ok(output) =>
-					match output.require_success() {
-						Ok(succeeded) =>
-							match succeeded.stdout_utf8() {
-								Ok(text) => Ok(text)
-								Err(BadUtf8(problem)) => Err(BadUtf8(problem))
-							}
-						Err(BadExitStatus(failed)) => Err(BadExitStatus(failed))
-					}
-				Err(CmdErr(err)) => Err(CmdErr(err))
-				Err(Interrupted) => Err(Interrupted)
-			}
-
-		## Run the command and return its exit status and output as data. A non-zero
-		## exit code or a signal is not an error here: match on `output.status`, or
-		## call [Output.require_success].
-		##
-		## Standard output and standard error are captured, and standard input is
-		## `Null`, unless the command sets them. The result is returned once the
-		## command has exited and all of its output has been read.
-		##
-		## ```roc
-		## output = Cmd.new("roc").args(["check", "main.roc"]).run!()?
-		## ```
-		run! : Command => Try(Output, [CmdErr(Err), Interrupted])
-		run! = |cmd|
-			match finish!(cmd, Run) {
-				Ok(output) => Ok(output)
-				Err(CmdErr(err)) => Err(CmdErr(err))
-				Err(Interrupted) => Err(Interrupted)
-			}
-
-		## Start the command and return a [Child] without waiting for it.
-		##
-		## Standard input, output and error are inherited unless the command sets
-		## them. Set a stream to `Pipe` to exchange data with the child while it runs.
-		## Keep the returned child for later reads, waits or cleanup; an unused
-		## binding such as `_child` does not keep the process alive. See [Child].
-		spawn! : Command => Try(Child, [CmdErr(Err), Interrupted])
-		spawn! = |cmd|
-			match Host.cmd_spawn!(to_host_cmd(cmd, Spawn)) {
-				Ok(handle) =>
-					Ok(
-						Child.{
-							host: handle,
-							pid_value: Host.child_pid!(handle),
-							command: to_str(cmd),
-							program: cmd.program,
-						},
-					)
-				Err(CmdErr(err)) => Err(CmdErr(from_host_err(err, cmd.program)))
-				Err(Interrupted) => Err(Interrupted)
-			}
-
-		## The program and its arguments, separated by spaces, for messages and logs.
-		## An argument that is empty or contains a space or a quote is written as a
-		## quoted, escaped string. The environment, the working directory and the
-		## other settings are not included.
-		##
-		## ```roc
-		## expect Cmd.new("git").args(["commit", "-m", "first draft"]).to_str() == "git commit -m \"first draft\""
-		## ```
-		to_str : Command -> Str
-		to_str = |cmd|
-			Str.join_with([cmd.program].concat(cmd.args).map(display_word), " ")
-
-		## Customize command output for `Str.inspect`: the full configuration, with
-		## the names of the environment variables it sets but never their values, and
-		## the length of `Bytes` input but not its content.
-		to_inspect : Command -> Str
-		to_inspect = |cmd| {
-			env_names = cmd.envs.map(|(name, _)| name)
-			stdin_text =
-				match cmd.stdin_value {
-					Set(Bytes(bytes)) => "Set(Bytes(<${bytes.len().to_str()} bytes>))"
-					other => Str.inspect(other)
-				}
-
-			"Cmd.Command({ program: ${Str.inspect(cmd.program)}, args: ${Str.inspect(cmd.args)}, env_names: ${Str.inspect(env_names)}, clear_envs: ${Str.inspect(cmd.clear_envs)}, cwd: ${Str.inspect(cmd.cwd_value)}, stdin: ${stdin_text}, stdout: ${Str.inspect(cmd.stdout_value)}, stderr: ${Str.inspect(cmd.stderr_value)}, timeout: ${Str.inspect(cmd.timeout_value)}, output_limit: ${Str.inspect(cmd.output_limit_value)}, pending_limit: ${Str.inspect(cmd.pending_limit_value)}, manage_tree: ${Str.inspect(cmd.manage_tree_value)} })"
-		}
-	}
+	Command : CommandConfig
 
 	## Report whether `command` can be found on the system as something runnable.
 	##
-	## A bare name (like `"git"`) is looked up across the `PATH` entries; a name
-	## containing a path separator is checked as-is. On Windows the candidate
-	## extensions come from `%PATHEXT%`.
+	## A bare name (like `"git"`) is looked up across `PATH` entries; on Windows,
+	## candidate extensions come from `%PATHEXT%` (defaulting to `.com`, `.exe`,
+	## `.bat`, and `.cmd`). A name containing a path separator is checked as-is.
 	##
-	## On Unix this checks for an executable bit; a directory is not reported even
-	## though it carries one, though a symbolic link to a directory is a rare
-	## exception.
+	## On Unix this checks for an executable bit. Directories are excluded even
+	## though they carry one, except when reached through a symbolic link.
 	check_available! : Str => Bool
 	check_available! = |command| {
 		is_windows =
@@ -475,14 +228,16 @@ Cmd :: [].{
 	## `status` of an [Output].
 	##
 	## - `StartFailed(err, program)`: the program could not be started, for
-	##   example `StartFailed(NotFound, program)` when it does not exist.
+	##   example `StartFailed(NotFound, program)` when it does not exist or when
+	##   a `File` redirect cannot be opened.
 	## - `TimedOut(partial)`: the command reached the deadline set with
 	##   [Command.timeout] and was killed.
 	## - `OutputLimitExceeded(partial)`: the command printed more than
 	##   [Command.output_limit] or [Command.pending_limit] allows and was killed.
 	## - `IOErr(err)`: an operating-system failure while the command ran. A
-	##   [Child.read!] or [Child.write_bytes!] that waited for its whole
-	##   `Duration` is `IOErr(TimedOut)`.
+	##   [`Child.read!`](#Cmd.Child.read!) or
+	##   [`Child.write_bytes!`](#Cmd.Child.write_bytes!) call that waited for its
+	##   whole `Duration` returns `IOErr(TimedOut)`.
 	Err := [StartFailed(IOErr, OsStr), TimedOut(PartialOutput), OutputLimitExceeded(PartialOutput), IOErr(IOErr)].{
 
 		## Compare two errors, so results that contain one work with `==`.
@@ -558,13 +313,14 @@ Cmd :: [].{
 			"{ command: ${Str.inspect(output.command)}, status: ${Str.inspect(output.status)}, stdout: ${Str.inspect(Str.from_utf8_lossy(output.stdout_bytes))}, stderr: ${Str.inspect(Str.from_utf8_lossy(output.stderr_bytes))} }"
 	}
 
-	## A running command started with [spawn!].
+	## A running command started with [`Command.spawn!`](#Cmd.Command.spawn!).
 	##
 	## When the last reference to a child is released, a child that is still
-	## running is killed and reaped. Use [Child.close!] to do that at a chosen
-	## point. After `close!` every other operation returns `Err(Closed)`.
-	## An unused binding, including `_child`, can release the last reference
-	## immediately. Keep a reference that a later read, wait or cleanup uses.
+	## running is killed and reaped. Use [`Child.close!`](#Cmd.Child.close!) to
+	## kill and reap it synchronously at a chosen point. After `close!`, every
+	## other operation except [Child.pid] returns `Err(Closed)`. An unused
+	## binding, including `_child`, can release the last reference immediately;
+	## keep a reference that a later read, wait, or cleanup uses.
 	Child :: { host : Resource.Child, pid_value : U32, command : Str, program : OsStr }.{
 
 		# A tag union that crosses the host boundary is closed by design, so
@@ -573,15 +329,19 @@ Cmd :: [].{
 		# types however the method is called.
 
 		## The operating-system process identifier the child was started with.
+		## Remains readable after [`close!`](#Cmd.Child.close!), when the
+		## operating system may have reused it.
 		pid : Child -> U32
 		pid = |child| child.pid_value
 
 		## Wait for the child to exit and for all of its output to be read, then
 		## return its status and captured output. A piped standard input is
-		## closed first, so exchange data with [write_bytes!] and [read!] before
-		## waiting. Waiting again returns the same result.
+		## closed first, so exchange data with
+		## [`write_bytes!`](#Cmd.Child.write_bytes!) and
+		## [`read!`](#Cmd.Child.read!) before waiting. Waiting again returns the
+		## same result.
 		##
-		## `Pipe` output is available only through [read!]; its output field in
+		## `Pipe` output is available only through `read!`; its output field in
 		## this result is empty. Choose `Capture` to retain that stream for
 		## `wait!`, subject to the command's [Command.output_limit].
 		wait! : Child => Try(Output, [CmdErr(Cmd.Err), Closed, Interrupted])
@@ -604,8 +364,9 @@ Cmd :: [].{
 				Err(CmdErr(err)) => Err(CmdErr(from_host_err(err, child.program)))
 			}
 
-		## Ask the operating system to kill the child. This does not wait: use
-		## [wait!] to see it end. Killing a child that has exited does nothing.
+		## Ask the operating system to kill the child. This does not wait; use
+		## [`wait!`](#Cmd.Child.wait!) to observe it exit. Killing a child that
+		## has already exited does nothing.
 		kill! : Child => Try({}, [CmdErr(Cmd.Err), Closed])
 		kill! = |child|
 			match Host.child_kill!(child.host) {
@@ -633,11 +394,11 @@ Cmd :: [].{
 				Err(err) => Err(CmdErr(from_host_err(err, child.program)))
 			}
 
-		## Return the next chunk of `Pipe` output, from whichever stream has
-		## one, waiting up to `wait` for it. The host picks the chunk size.
+		## Return the next chunk of `Pipe` output from whichever stream has one,
+		## waiting up to `wait` for it. Chunk sizes are arbitrary.
 		##
-		## `Duration.zero` does not wait: it returns a chunk that is ready, and
-		## otherwise times out. A wait that expires is
+		## `Duration.zero` does not wait: it returns a chunk that is already
+		## ready, and otherwise times out. A wait that expires returns
 		## `Err(CmdErr(IOErr(TimedOut)))`; the child keeps running and may be
 		## read again. Once the child has exited and every chunk has been
 		## returned, the result is `Err(EndOfInput)`.
@@ -657,13 +418,15 @@ Cmd :: [].{
 			}
 
 		## Write bytes to a piped standard input, waiting up to `wait` for the
-		## child to accept all of them. `Duration.zero` makes one attempt that
-		## does not wait.
+		## child to accept all of them. `Duration.zero` makes one attempt without
+		## waiting.
 		##
-		## A wait that expires is `Err(CmdErr(IOErr(TimedOut)))`. Part of the
-		## input may have been delivered by then, or before `Interrupted`, so writing all of it again can
-		## duplicate bytes. Writing when standard input is not a pipe, or after
-		## [close_stdin!], is `Err(CmdErr(IOErr(BrokenPipe)))`.
+		## A wait that expires returns `Err(CmdErr(IOErr(TimedOut)))`. Part of
+		## the input may have been delivered before a timeout or `Interrupted`,
+		## so writing the full buffer again can duplicate bytes. Writing when
+		## standard input is not a pipe, or after
+		## [`close_stdin!`](#Cmd.Child.close_stdin!), returns
+		## `Err(CmdErr(IOErr(BrokenPipe)))`.
 		write_bytes! : Child, List(U8), Duration => Try({}, [CmdErr(Cmd.Err), Closed, Interrupted])
 		write_bytes! = |child, bytes, wait|
 			match Host.child_write!(child.host, bytes, wait.to_nanos()) {
@@ -673,9 +436,290 @@ Cmd :: [].{
 				Err(CmdErr(err)) => Err(CmdErr(from_host_err(err, child.program)))
 			}
 
-		## Write text to a piped standard input as UTF-8; see [write_bytes!].
+		## Write text to a piped standard input as UTF-8; see
+		## [`write_bytes!`](#Cmd.Child.write_bytes!).
 		write_utf8! : Child, Str, Duration => Try({}, [CmdErr(Cmd.Err), Closed, Interrupted])
 		write_utf8! = |child, text, wait| write_bytes!(child, text.to_utf8(), wait)
+	}
+}
+
+# Keep the opaque implementation outside Cmd so its execution methods do not
+# shadow the namespace convenience functions. Cmd.Command is its public alias.
+## A reusable command configuration.
+CommandConfig :: {
+	args : List(OsStr),
+	clear_envs : Bool,
+	envs : List((OsStr, OsStr)),
+	program : OsStr,
+	cwd_value : [Inherit, Dir(Path)],
+	stdin_value : [Unset, Set([Inherit, Null, Bytes(List(U8)), Pipe])],
+	stdout_value : [Unset, Set(Cmd.StdoutMode)],
+	stderr_value : [Unset, Set(Cmd.StderrMode)],
+	timeout_value : [NoTimeout, After(Duration)],
+	output_limit_value : [NoLimit, MaxBytes(U64)],
+	pending_limit_value : U64,
+	manage_tree_value : Bool,
+}.{
+
+	## Add a single argument to the command. Arguments are passed directly to
+	## the operating system without a shell, so values like `$FOO` and `*.txt`
+	## stay literal.
+	##
+	## ```roc
+	## cmd = Cmd.new("ls").arg("-l")
+	## ```
+	arg : CommandConfig, OsStr -> CommandConfig
+	arg = |cmd, a| {
+		..cmd,
+		args: cmd.args.append(a),
+	}
+
+	## Add multiple arguments to the command. Arguments are passed directly to
+	## the operating system without a shell, so values like `$FOO` and `*.txt`
+	## stay literal.
+	##
+	## ```roc
+	## cmd = Cmd.new("ls").args(["-l", "-a"])
+	## ```
+	##
+	## For a `List(Str)`, use `cmd.args(names.map(OsStr.from_str))`.
+	args : CommandConfig, List(OsStr) -> CommandConfig
+	args = |cmd, new_args| {
+		..cmd,
+		args: cmd.args.concat(new_args),
+	}
+
+	## Add a single environment variable to the command.
+	##
+	## ```roc
+	## cmd = Cmd.new("env").env("FOO", "bar")
+	## ```
+	env : CommandConfig, OsStr, OsStr -> CommandConfig
+	env = |cmd, key, value| {
+		{ ..cmd, envs: cmd.envs.append((key, value)) }
+	}
+
+	## Add multiple environment variables to the command.
+	##
+	## ```roc
+	## cmd = Cmd.new("env").envs([("FOO", "bar"), ("BAZ", "qux")])
+	## ```
+	envs : CommandConfig, List((OsStr, OsStr)) -> CommandConfig
+	envs = |cmd, pairs| { ..cmd, envs: cmd.envs.concat(pairs) }
+
+	## Clear inherited environment variables before running the command. Only
+	## variables added with [Cmd.Command.env] or [Cmd.Command.envs] are passed
+	## to the child.
+	##
+	## ```roc
+	## cmd =
+	##     Cmd.new("env")
+	##         .clear_envs()
+	##         .env("ONLY_THIS", "visible")
+	## ```
+	clear_envs : CommandConfig -> CommandConfig
+	clear_envs = |cmd| { ..cmd, clear_envs: True }
+
+	## Set the child working directory without changing the parent directory.
+	## Use an absolute executable path or a bare `PATH` name; resolving a
+	## relative executable against `cwd` is platform-specific.
+	cwd : CommandConfig, Path -> CommandConfig
+	cwd = |cmd, path| { ..cmd, cwd_value: Dir(path) }
+
+	## Choose the child's standard input; see [Cmd.StdinMode].
+	##
+	## When unset, [`run!`](#Cmd.Command.run!) gives the child `Null`, while
+	## [`call!`](#Cmd.Command.call!), [`capture!`](#Cmd.Command.capture!), and
+	## [`spawn!`](#Cmd.Command.spawn!) inherit the parent's standard input.
+	stdin : CommandConfig, Cmd.StdinMode -> CommandConfig
+	stdin = |cmd, mode| { ..cmd, stdin_value: Set(mode) }
+
+	## Choose where the child's standard output goes; see [Cmd.StdoutMode].
+	##
+	## When unset, [`run!`](#Cmd.Command.run!) and
+	## [`capture!`](#Cmd.Command.capture!) capture it, while
+	## [`call!`](#Cmd.Command.call!) and [`spawn!`](#Cmd.Command.spawn!)
+	## inherit the parent's standard output.
+	stdout : CommandConfig, Cmd.StdoutMode -> CommandConfig
+	stdout = |cmd, mode| { ..cmd, stdout_value: Set(mode) }
+
+	## Choose where the child's standard error goes; see [Cmd.StderrMode].
+	##
+	## When unset, [`run!`](#Cmd.Command.run!) captures it, while
+	## [`call!`](#Cmd.Command.call!), [`capture!`](#Cmd.Command.capture!), and
+	## [`spawn!`](#Cmd.Command.spawn!) inherit the parent's standard error.
+	stderr : CommandConfig, Cmd.StderrMode -> CommandConfig
+	stderr = |cmd, mode| { ..cmd, stderr_value: Set(mode) }
+
+	## Let the child inherit the parent's standard input, output, and error
+	## regardless of how the command is run. With [`run!`](#Cmd.Command.run!),
+	## this returns the exit status of a command that prints to the terminal:
+	##
+	## ```roc
+	## status = Cmd.new("roc").args(["check", "main.roc"]).inherit_stdio().run!()?.status
+	## ```
+	inherit_stdio : CommandConfig -> CommandConfig
+	inherit_stdio = |cmd| { ..cmd, stdin_value: Set(Inherit), stdout_value: Set(Inherit), stderr_value: Set(Inherit) }
+
+	## Stop the command when it has run for longer than `duration`. The deadline
+	## covers the whole run, including draining its output.
+	##
+	## A command that reaches its deadline is killed, returning
+	## `Err(CmdErr(TimedOut(partial)))` with the output captured so far. That is
+	## also what [`Child.wait!`](#Cmd.Child.wait!) and
+	## [`Child.poll!`](#Cmd.Child.poll!) return for a child started with
+	## [`spawn!`](#Cmd.Command.spawn!). When unset, there is no deadline;
+	## `Duration.zero` expires immediately.
+	timeout : CommandConfig, Duration -> CommandConfig
+	timeout = |cmd, duration| { ..cmd, timeout_value: After(duration) }
+
+	## Limit how many bytes of standard output and standard error are captured
+	## across `Capture` and `Tee` streams, counted together. The default is
+	## `MaxBytes(16777216)` (16 MiB).
+	##
+	## A command that prints more is killed, returning
+	## `Err(CmdErr(OutputLimitExceeded(partial)))` with the output captured up
+	## to the limit. `NoLimit` removes the cap.
+	output_limit : CommandConfig, [NoLimit, MaxBytes(U64)] -> CommandConfig
+	output_limit = |cmd, limit| { ..cmd, output_limit_value: limit }
+
+	## Limit how many unread bytes of `Pipe` output may queue for
+	## [`Child.read!`](#Cmd.Child.read!), counted across both streams (default
+	## 1 MiB). A child that gets further ahead of its reader is killed, and
+	## [`Child.wait!`](#Cmd.Child.wait!) returns
+	## `Err(CmdErr(OutputLimitExceeded(partial)))`.
+	pending_limit : CommandConfig, U64 -> CommandConfig
+	pending_limit = |cmd, bytes| { ..cmd, pending_limit_value: bytes }
+
+	## Terminate descendant processes too on cancellation, timeout, output
+	## limit, or close, using a Unix process group or Windows Job Object.
+	## Disabled by default; descendants that leave the group or job are not
+	## terminated.
+	manage_tree : CommandConfig, Bool -> CommandConfig
+	manage_tree = |cmd, enabled| { ..cmd, manage_tree_value: enabled }
+
+	# A tag union that crosses the host boundary is closed by design, so the
+	# four entry points below, like the `Cmd.Child` methods, rebuild the error they
+	# forward from the host. That gives callers an open union, which `?` can
+	# combine with other error types however the function is called.
+	# `tests/cmd-api.roc` covers the function-value form.
+
+	## Run the command on the parent's terminal and require it to succeed.
+	##
+	## Standard input, output and error are inherited unless the command sets
+	## them. Any status other than exit code 0 is `Err(BadExitStatus(output))`.
+	##
+	## ```roc
+	## Cmd.new("cargo").args(["build", "--release"]).call!()?
+	## ```
+	call! : CommandConfig => Try({}, [CmdErr(Cmd.Err), BadExitStatus(Cmd.Output), Interrupted])
+	call! = |cmd|
+		match finish!(cmd, Call) {
+			Ok(output) =>
+				match output.require_success() {
+					Ok(_) => Ok({})
+					Err(BadExitStatus(failed)) => Err(BadExitStatus(failed))
+				}
+			Err(CmdErr(err)) => Err(CmdErr(err))
+			Err(Interrupted) => Err(Interrupted)
+		}
+
+	## Run the command, require it to succeed, and return its standard output as
+	## text.
+	##
+	## Standard output is captured unless the command sets it. Standard input and
+	## standard error are inherited unless the command sets them, so warnings
+	## still reach the terminal, as with a shell's `$(..)`. Any status other than
+	## exit code 0 is `Err(BadExitStatus(output))`, and output that is not UTF-8
+	## is `Err(BadUtf8(..))`.
+	##
+	## The text is returned as printed, including a final newline:
+	##
+	## ```roc
+	## sha = Cmd.new("git").args(["rev-parse", "${branch}"]).capture!()?.trim()
+	## ```
+	capture! : CommandConfig => Try(Str, [CmdErr(Cmd.Err), BadExitStatus(Cmd.Output), BadUtf8({ problem : Str.Utf8Problem, index : U64 }), Interrupted])
+	capture! = |cmd|
+		match finish!(cmd, Capture) {
+			Ok(output) =>
+				match output.require_success() {
+					Ok(succeeded) =>
+						match succeeded.stdout_utf8() {
+							Ok(text) => Ok(text)
+							Err(BadUtf8(problem)) => Err(BadUtf8(problem))
+						}
+					Err(BadExitStatus(failed)) => Err(BadExitStatus(failed))
+				}
+			Err(CmdErr(err)) => Err(CmdErr(err))
+			Err(Interrupted) => Err(Interrupted)
+		}
+
+	## Run the command and return its exit status and output as data. A non-zero
+	## exit code or a signal is not an error here: match on `output.status`, or
+	## call [Cmd.Output.require_success].
+	##
+	## Standard output and standard error are captured, and standard input is
+	## `Null`, unless the command sets them. The result is returned once the
+	## command has exited and all of its output has been read.
+	##
+	## ```roc
+	## output = Cmd.new("roc").args(["check", "main.roc"]).run!()?
+	## ```
+	run! : CommandConfig => Try(Cmd.Output, [CmdErr(Cmd.Err), Interrupted])
+	run! = |cmd|
+		match finish!(cmd, Run) {
+			Ok(output) => Ok(output)
+			Err(CmdErr(err)) => Err(CmdErr(err))
+			Err(Interrupted) => Err(Interrupted)
+		}
+
+	## Start the command and return a [Cmd.Child] without waiting for it.
+	##
+	## Standard input, output and error are inherited unless the command sets
+	## them. Set a stream to `Pipe` to exchange data with the child while it runs.
+	## Keep the returned child for later reads, waits or cleanup; an unused
+	## binding such as `_child` does not keep the process alive. See [Cmd.Child].
+	spawn! : CommandConfig => Try(Cmd.Child, [CmdErr(Cmd.Err), Interrupted])
+	spawn! = |cmd|
+		match Host.cmd_spawn!(to_host_cmd(cmd, Spawn)) {
+			Ok(handle) =>
+				Ok(
+					Cmd.Child.{
+						host: handle,
+						pid_value: Host.child_pid!(handle),
+						command: to_str(cmd),
+						program: cmd.program,
+					},
+				)
+			Err(CmdErr(err)) => Err(CmdErr(from_host_err(err, cmd.program)))
+			Err(Interrupted) => Err(Interrupted)
+		}
+
+	## The program and its arguments, separated by spaces, for messages and logs.
+	## An argument that is empty or contains whitespace or a quote is written as
+	## a quoted, escaped string. The environment, working directory, and other
+	## settings are not included.
+	##
+	## ```roc
+	## expect Cmd.new("git").args(["commit", "-m", "first draft"]).to_str() == "git commit -m \"first draft\""
+	## ```
+	to_str : CommandConfig -> Str
+	to_str = |cmd|
+		Str.join_with([cmd.program].concat(cmd.args).map(display_word), " ")
+
+	## Customize command output for `Str.inspect`: the full configuration, with
+	## the names of the environment variables it sets but never their values, and
+	## the length of `Bytes` input but not its content.
+	to_inspect : CommandConfig -> Str
+	to_inspect = |cmd| {
+		env_names = cmd.envs.map(|(name, _)| name)
+		stdin_text =
+			match cmd.stdin_value {
+				Set(Bytes(bytes)) => "Set(Bytes(<${bytes.len().to_str()} bytes>))"
+				other => Str.inspect(other)
+			}
+
+		"Cmd.Command({ program: ${Str.inspect(cmd.program)}, args: ${Str.inspect(cmd.args)}, env_names: ${Str.inspect(env_names)}, clear_envs: ${Str.inspect(cmd.clear_envs)}, cwd: ${Str.inspect(cmd.cwd_value)}, stdin: ${stdin_text}, stdout: ${Str.inspect(cmd.stdout_value)}, stderr: ${Str.inspect(cmd.stderr_value)}, timeout: ${Str.inspect(cmd.timeout_value)}, output_limit: ${Str.inspect(cmd.output_limit_value)}, pending_limit: ${Str.inspect(cmd.pending_limit_value)}, manage_tree: ${Str.inspect(cmd.manage_tree_value)} })"
 	}
 }
 

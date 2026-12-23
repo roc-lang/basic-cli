@@ -3,11 +3,11 @@ import IOErr
 import OsStr
 import Path
 
-## Read and modify the process environment without losing native OS strings.
+## Read and modify the process environment while preserving native OS strings.
 ##
-## Variable names and values use [`OsStr`](OsStr) because Unix environment data
-## is not required to be UTF-8. Use [`var_str!`](#var_str!) when an application
-## specifically requires text. Paths use basic-cli's byte-preserving `Path` type.
+## Variable names and values use [OsStr] because OS environment strings are not
+## required to be valid Unicode. Use [`var_str!`](#Env.var_str!) when you need a
+## UTF-8 `Str`. Filesystem paths use the byte-preserving [Path] type.
 ##
 ## ```roc
 ## path_value = Env.var_str!("PATH")?
@@ -23,9 +23,11 @@ Env :: [].{
 	dict! = ||
 		List.map(Host.env_dict!(), |(name, value)| (OsStr.from_raw(name), OsStr.from_raw(value)))
 
-	## Reads the given environment variable.
+	## Read an environment variable as a native [OsStr].
 	##
-	## Returns `Err(VarNotFound(name))` if the variable is not set.
+	## Returns `Err(VarNotFound(name))` if the variable is not set, or
+	## `Err(EnvErr(err))` if `name` is empty, contains NUL or `=`, or uses an
+	## encoding from another operating system.
 	var! : OsStr => Try(OsStr, [VarNotFound(OsStr), EnvErr(IOErr)])
 	var! = |name|
 		match Host.env_var!(OsStr.to_raw(name)) {
@@ -34,15 +36,19 @@ Env :: [].{
 			Err(EnvErr(err)) => Err(EnvErr(err))
 		}
 
-	## Reads the given environment variable as a string if its native value is valid text.
+	## Read an environment variable as a UTF-8 `Str`.
+	##
+	## Returns `Err(InvalidStr(index))` with the index of the first invalid byte
+	## or UTF-16 code unit if the value is not valid Unicode.
 	var_str! : OsStr => Try(Str, [VarNotFound(OsStr), EnvErr(IOErr), InvalidStr(U64)])
 	var_str! = |name|
 		var!(name)?.to_str_try()
 
-	## Reads the [current working directory](https://en.wikipedia.org/wiki/Working_directory)
-	## from the environment.
+	## Read the [current working directory](https://en.wikipedia.org/wiki/Working_directory)
+	## of this process.
 	##
-	## Returns `Err(CwdUnavailable)` if the cwd cannot be determined.
+	## Returns `Err(CwdUnavailable)` if the directory cannot be determined (for
+	## example, if it was deleted or is inaccessible).
 	cwd! : () => Try(Path.Path, [CwdUnavailable])
 	cwd! = ||
 		match Host.env_cwd!() {
@@ -62,7 +68,7 @@ Env :: [].{
 		Host.env_set_cwd!(Path.to_raw(path))
 			.map_err(|err| InvalidCwd(err))
 
-	## Gets the path to the currently-running executable.
+	## Return the path to the currently running executable.
 	##
 	## Returns `Err(ExePathUnavailable)` if the path cannot be determined.
 	exe_path! : () => Try(Path.Path, [ExePathUnavailable])
@@ -75,12 +81,12 @@ Env :: [].{
 			Err(ExePathUnavailable) => Err(ExePathUnavailable)
 		}
 
-	## Gets the program name supplied by the process launcher as its first argument.
+	## Return the program name supplied by the launcher as `argv[0]`.
 	##
-	## This is conventionally the executable name or path, but launchers may supply
-	## another value. Unlike [`exe_path!`](#exe_path!), it is returned as an
-	## [`OsStr`](OsStr), preserving the value exactly without treating it as a path.
-	## Returns `Err(ProgramNameUnavailable)` if the launcher supplied no first argument.
+	## This is conventionally the executable name or path, though launchers may
+	## pass another value. Unlike [`exe_path!`](#Env.exe_path!), it returns an
+	## [OsStr] preserving the raw value without treating it as a path. Returns
+	## `Err(ProgramNameUnavailable)` if the process started with no arguments.
 	program_name! : () => Try(OsStr, [ProgramNameUnavailable])
 	program_name! = ||
 		match Host.env_program_name!() {
@@ -91,17 +97,26 @@ Env :: [].{
 			Err(ProgramNameUnavailable) => Err(ProgramNameUnavailable)
 		}
 
-	## Atomically create a private directory in the system temporary directory.
-	## The caller owns cleanup. Unix directories have mode 0700.
+	## Atomically create a private directory in [`temp_dir!`](#Env.temp_dir!)
+	## with the prefix `"roc-"`.
+	##
+	## The caller owns cleanup. On Unix, the directory has mode `0700`.
 	create_temp_dir! : () => Try(Path.Path, [TempDirErr(IOErr)])
 	create_temp_dir! = || create_temp_dir_with_prefix!("roc-")
 
-	## Create a private temporary directory with a filename prefix.
+	## Atomically create a private temporary directory in [`temp_dir!`](#Env.temp_dir!)
+	## with a filename prefix.
+	##
+	## The caller owns cleanup. Prefixes cannot contain `/`, `\`, `:`, or NUL,
+	## and cannot be `.` or `..`. On Unix, the directory has mode `0700`.
 	create_temp_dir_with_prefix! : Str => Try(Path.Path, [TempDirErr(IOErr)])
 	create_temp_dir_with_prefix! = |prefix| create_temp_dir_in!(temp_dir!(), prefix)
 
-	## Create a private temporary directory under an existing parent directory.
-	## Prefixes cannot contain separators, colons, NUL, or be `.` or `..`.
+	## Atomically create a private temporary directory under an existing parent
+	## directory with a filename prefix.
+	##
+	## The caller owns cleanup. Prefixes cannot contain `/`, `\`, `:`, or NUL,
+	## and cannot be `.` or `..`. On Unix, the directory has mode `0700`.
 	create_temp_dir_in! : Path.Path, Str => Try(Path.Path, [TempDirErr(IOErr)])
 	create_temp_dir_in! = |parent, prefix|
 		Host.env_create_temp_dir!(Path.to_raw(parent), prefix).map_ok(Path.from_raw).map_err(|err| TempDirErr(err))
@@ -129,7 +144,7 @@ Env :: [].{
 		}
 	}
 
-	## Gets the default directory for temporary files.
+	## Return the system's default directory for temporary files.
 	temp_dir! : () => Path.Path
 	temp_dir! = || Path.from_raw(Host.env_temp_dir!())
 }
