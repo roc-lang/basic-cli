@@ -73,7 +73,8 @@ main! = |args| {
 
 ## `<method> <url> <max_redirects> <idle_ms|none> <deadline_ms|0> <mode> <body> <headers>`.
 ## The mode is `send` (`Http.send!`), or a body read after
-## `Http.send_streaming!`: `to_end`, `max-<bytes>` or `chunks`.
+## `Http.send_streaming!`: `to_end`, `max-<bytes>`, `chunks` or `within`. With
+## `start-` before it, the request is sent by `Http.start!` instead.
 ## The body and headers are comma-separated decimal bytes, or `-`; the headers
 ## are `name: value` lines.
 request! : List(Str) => List(Str)
@@ -99,23 +100,46 @@ request! = |words|
 				}
 			} else {
 				idle_timeout = if (idle == "none") NoTimeout else After(Duration.millis(to_u64(idle)))
-				match Http.send_streaming!(req, { idle_timeout, max_redirects: to_u64(redirects) }) {
+				options : Http.StreamingOptions
+				options = { idle_timeout, max_redirects: to_u64(redirects) }
+				(sent, body_mode) = match mode.split_first("start-") {
+					Ok({ before: "", after }) => (start_and_wait!(req, options), after)
+					_ => (Http.send_streaming!(req, options).map_err(Str.inspect), mode)
+				}
+				match sent {
 					Ok(response) => {
 						head = [
 							"status ${response.status().to_str()}",
 							"length ${Str.inspect(response.content_length())}",
 							"headers ${render_headers(response.headers())}",
 						]
-						head.concat(read_body!(response, mode))
+						head.concat(read_body!(response, body_mode))
 					}
 
-					Err(err) => ["Err(${Str.inspect(err)})"]
+					Err(err) => ["Err(${err})"]
 				}
 			}
 		}
 
 		_ => ["Err(BadCommand)"]
 	}
+
+## Send with `Http.start!`, then wait in short steps.
+start_and_wait! : Request, Http.StreamingOptions => Try(Http.StreamingResponse, Str)
+start_and_wait! = |req, options| {
+	pending = Http.start!(req, options).map_err(Str.inspect)?
+	while True {
+		match pending.wait_within!(Duration.millis(20)) {
+			Ok(Ready(response)) => {
+				return Ok(response)
+			}
+			Ok(NotReady) => {}
+			Err(err) => {
+				return Err(Str.inspect(err))
+			}
+		}
+	}
+}
 
 read_body! : Http.StreamingResponse, Str => List(Str)
 read_body! = |response, mode|
@@ -126,6 +150,24 @@ read_body! = |response, mode|
 			var $items = []
 			for! item in response.chunks() {
 				$items = $items.append(Str.inspect(item))
+			}
+			$items.append("end")
+		}
+
+		["within"] => {
+			var $items = []
+			while True {
+				match response.read_within!(Duration.millis(20)) {
+					Ok(Ready(bytes)) => {
+						$items = $items.append("Ok(${Str.inspect(bytes)})")
+					}
+					Ok(NotReady) => {}
+					Err(EndOfInput) => break
+					Err(err) => {
+						$items = $items.append("Err(${Str.inspect(err)})")
+						break
+					}
+				}
 			}
 			$items.append("end")
 		}
