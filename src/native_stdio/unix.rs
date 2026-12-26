@@ -1,7 +1,8 @@
-use super::{Stream, CHUNK};
+use super::{Readiness, Stream, CHUNK};
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::time::Duration;
 
 // SIGURG is ignored by default and separate from the signals Roc can catch.
 const WAKE_SIGNAL: libc::c_int = libc::SIGURG;
@@ -135,6 +136,35 @@ fn ready(fd: libc::c_int, events: libc::c_short) -> io::Result<()> {
         Err(io::Error::last_os_error())
     } else {
         Ok(())
+    }
+}
+
+/// Wait up to `wait` for standard input. `select` rather than `poll`, which
+/// does not support every terminal device on macOS.
+pub fn input_readiness(wait: Duration) -> io::Result<Readiness> {
+    let mut timeout = libc::timeval {
+        tv_sec: wait.as_secs() as libc::time_t,
+        tv_usec: wait.subsec_micros() as libc::suseconds_t,
+    };
+    let count = unsafe {
+        let mut readable: libc::fd_set = std::mem::zeroed();
+        libc::FD_SET(libc::STDIN_FILENO, &mut readable);
+        libc::select(
+            libc::STDIN_FILENO + 1,
+            &mut readable,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut timeout,
+        )
+    };
+    match count {
+        0 => Ok(Readiness::NotReady),
+        count if count > 0 => Ok(Readiness::Ready),
+        _ if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted => {
+            Ok(Readiness::NotReady)
+        }
+        // The read reports what is wrong, such as a closed standard input.
+        _ => Ok(Readiness::Ready),
     }
 }
 

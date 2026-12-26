@@ -88,6 +88,8 @@ Host :: [].{
 
 	stdin_line! : () => Try(List(U8), [EndOfInput, Interrupted, StdinErr(IOErr)])
 	stdin_bytes! : () => Try(List(U8), [EndOfInput, Interrupted, StdinErr(IOErr)])
+	# Wait for a line or chunk for this many nanoseconds, then give `NotReady`.
+	stdin_read_within! : [Line, Chunk], U64 => Try(List(U8), [EndOfInput, Interrupted, NotReady, StdinErr(IOErr)])
 	stdin_read_to_end! : () => Try(List(U8), [Interrupted, StdinErr(IOErr)])
 
 	stdout_line! : Str => Try({}, [Interrupted, StdoutErr(IOErr)])

@@ -1132,6 +1132,44 @@
       ]
     },
     {
+      "path": "tests/stdin-within.roc",
+      "cases": [
+        {
+          "name": "piped-lines",
+          "args": ["lines"],
+          "stdin": "one\r\ntwo\nlast",
+          "stdout_contains": ["first: Ok(Ready(\"one\"))\nno wait: Ok(Ready(\"two\"))\nunterminated: Ok(Ready(\"last\"))\nafter the end: Err(EndOfInput)\nbytes after the end: Err(EndOfInput)\n"]
+        },
+        {
+          "name": "typed-line",
+          "args": ["typed"],
+          "pty": true,
+          "stdin": "hello\r",
+          "input_delay": 0.15,
+          "contains": ["line: \"hello\", gave up several times: True"]
+        },
+        {
+          "name": "keys-in-raw-mode",
+          "args": ["keys"],
+          "pty": true,
+          "await_raw_mode": true,
+          "stdin": "abcdefq",
+          "input_delay": 0.15,
+          "contains": ["keys: \"abcdefq\", gave up several times: True"]
+        },
+        {
+          "name": "child-shares-input",
+          "args": ["child"],
+          "pty": true,
+          "await_raw_mode": true,
+          "stdin": "abc",
+          "input_delay": 1.0,
+          "timeout": 20,
+          "contains": ["parent: \"a\", child: \"b\", parent: \"c\""]
+        }
+      ]
+    },
+    {
       "path": "tests/tty-restore.roc",
       "cases": [
         {

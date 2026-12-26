@@ -812,13 +812,14 @@ fn try_stderr_bytes_err(error: io::Error) -> StderrBytesResult {
     }
 }
 
-/// Result of one read from standard input: `None` is the end of input.
+/// Result of one read from standard input.
 fn stdin_read_result(
-    result: io::Result<Option<Vec<u8>>>,
+    result: io::Result<native_stdio::Found>,
     roc_host: &RocHost,
 ) -> HostStdinBytesResult {
+    use native_stdio::Found;
     let error = match result {
-        Ok(Some(bytes)) => {
+        Ok(Found::Bytes(bytes)) => {
             return HostStdinBytesResult {
                 payload: HostStdinBytesResultPayload {
                     ok: ManuallyDrop::new(roc_u8_list_from_slice(&bytes, roc_host)),
@@ -826,7 +827,8 @@ fn stdin_read_result(
                 tag: HostStdinBytesResultTag::Ok,
             }
         }
-        Ok(None) => EndOfInputOrInterruptedOrStdinErr {
+        Ok(Found::NotReady) => unreachable!("only a bounded read gives up"),
+        Ok(Found::EndOfInput) => EndOfInputOrInterruptedOrStdinErr {
             payload: EndOfInputOrInterruptedOrStdinErrPayload { end_of_input: [] },
             tag: EndOfInputOrInterruptedOrStdinErrTag::EndOfInput,
         },
@@ -848,6 +850,51 @@ fn stdin_read_result(
             err: ManuallyDrop::new(error),
         },
         tag: HostStdinBytesResultTag::Err,
+    }
+}
+
+/// Like `stdin_read_result`, for a read that can also give up.
+fn stdin_read_within_result(
+    result: io::Result<native_stdio::Found>,
+    roc_host: &RocHost,
+) -> HostStdinReadWithinResult {
+    use native_stdio::Found;
+    use EndOfInputOrInterruptedOrNotReadyOrStdinErr as Problem;
+    use EndOfInputOrInterruptedOrNotReadyOrStdinErrPayload as Payload;
+    use EndOfInputOrInterruptedOrNotReadyOrStdinErrTag as Tag;
+    let problem = match result {
+        Ok(Found::Bytes(bytes)) => {
+            return HostStdinReadWithinResult {
+                payload: HostStdinReadWithinResultPayload {
+                    ok: ManuallyDrop::new(roc_u8_list_from_slice(&bytes, roc_host)),
+                },
+                tag: HostStdinReadWithinResultTag::Ok,
+            }
+        }
+        Ok(Found::EndOfInput) => Problem {
+            payload: Payload { end_of_input: [] },
+            tag: Tag::EndOfInput,
+        },
+        Ok(Found::NotReady) => Problem {
+            payload: Payload { not_ready: [] },
+            tag: Tag::NotReady,
+        },
+        Err(error) if error.kind() == io::ErrorKind::Interrupted => Problem {
+            payload: Payload { interrupted: [] },
+            tag: Tag::Interrupted,
+        },
+        Err(error) => Problem {
+            payload: Payload {
+                stdin_err: ManuallyDrop::new(stdin_io_err_from_io(&error, roc_host)),
+            },
+            tag: Tag::StdinErr,
+        },
+    };
+    HostStdinReadWithinResult {
+        payload: HostStdinReadWithinResultPayload {
+            err: ManuallyDrop::new(problem),
+        },
+        tag: HostStdinReadWithinResultTag::Err,
     }
 }
 
@@ -2196,18 +2243,43 @@ pub extern "C" fn hosted_stdout_write_bytes(bytes: RocListWith<u8, false>) -> St
 
 #[no_mangle]
 pub extern "C" fn hosted_stdin_line() -> HostStdinLineResult {
-    stdin_read_result(native_stdio::read_line(), roc_host())
+    stdin_read_result(
+        native_stdio::read(native_stdio::Read::Line, None),
+        roc_host(),
+    )
 }
 #[no_mangle]
 pub extern "C" fn hosted_stdin_bytes() -> HostStdinBytesResult {
-    stdin_read_result(native_stdio::read_chunk(), roc_host())
+    stdin_read_result(
+        native_stdio::read(native_stdio::Read::Chunk, None),
+        roc_host(),
+    )
 }
 #[no_mangle]
 pub extern "C" fn hosted_stdin_read_to_end() -> HostStdinReadToEndResult {
-    match native_stdio::read_to_end() {
-        Ok(bytes) => try_stdin_read_to_end_ok(roc_u8_list_from_slice(&bytes, roc_host())),
+    use native_stdio::Found;
+    match native_stdio::read(native_stdio::Read::ToEnd, None) {
+        Ok(Found::Bytes(bytes)) => {
+            try_stdin_read_to_end_ok(roc_u8_list_from_slice(&bytes, roc_host()))
+        }
+        Ok(Found::EndOfInput | Found::NotReady) => {
+            unreachable!("a read to the end returns what is left")
+        }
         Err(error) => try_stdin_read_to_end_err(error),
     }
+}
+#[no_mangle]
+pub extern "C" fn hosted_stdin_read_within(
+    kind: ChunkOrLine,
+    wait_nanos: u64,
+) -> HostStdinReadWithinResult {
+    let kind = match kind {
+        ChunkOrLine::Chunk => native_stdio::Read::Chunk,
+        ChunkOrLine::Line => native_stdio::Read::Line,
+    };
+    // A wait too long for the clock to represent never expires.
+    let until = std::time::Instant::now().checked_add(std::time::Duration::from_nanos(wait_nanos));
+    stdin_read_within_result(native_stdio::read(kind, until), roc_host())
 }
 
 #[no_mangle]

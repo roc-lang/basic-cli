@@ -1,20 +1,23 @@
 //! The native console follows Rust's standard-stream UTF-8 conversion, while
 //! redirected handles carry unchanged bytes. No Rust global stream lock is used.
-use super::Stream;
+use super::{Readiness, Stream};
 use std::io;
 use std::ptr;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 use windows_sys::Win32::Foundation::{
     CloseHandle, GetLastError, SetLastError, ERROR_INVALID_HANDLE, ERROR_OPERATION_ABORTED,
     GENERIC_READ, HANDLE, INVALID_HANDLE_VALUE,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    CreateFileW, ReadFile, WriteFile, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+    CreateFileW, GetFileType, ReadFile, WriteFile, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    FILE_TYPE_PIPE, OPEN_EXISTING,
 };
 use windows_sys::Win32::System::Console::{
     GetConsoleMode, GetConsoleOutputCP, GetStdHandle, ReadConsoleW, WriteConsoleW,
     CONSOLE_READCONSOLE_CONTROL, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
 };
+use windows_sys::Win32::System::Pipes::PeekNamedPipe;
 use windows_sys::Win32::System::Threading::{GetCurrentThreadId, OpenThread, THREAD_TERMINATE};
 use windows_sys::Win32::System::IO::CancelSynchronousIo;
 
@@ -164,6 +167,37 @@ impl Output {
         }
         Ok(bytes.len())
     }
+}
+
+/// Wait up to `wait` for standard input. A console signals its handle for any
+/// event, including ones that a read does not return, so it is `Unknown`.
+pub fn input_readiness(wait: Duration) -> io::Result<Readiness> {
+    // The read reports what is wrong with a missing handle or a broken pipe.
+    let Ok(handle) = handle(STD_INPUT_HANDLE) else {
+        return Ok(Readiness::Ready);
+    };
+    if console(handle) {
+        return Ok(Readiness::Unknown);
+    }
+    if unsafe { GetFileType(handle) } != FILE_TYPE_PIPE {
+        return Ok(Readiness::Ready);
+    }
+    let mut available = 0;
+    let peeked = unsafe {
+        PeekNamedPipe(
+            handle,
+            ptr::null_mut(),
+            0,
+            ptr::null_mut(),
+            &mut available,
+            ptr::null_mut(),
+        )
+    };
+    if peeked == 0 || available > 0 {
+        return Ok(Readiness::Ready);
+    }
+    crate::signals::wait_for(wait);
+    Ok(Readiness::NotReady)
 }
 
 #[derive(Default)]
