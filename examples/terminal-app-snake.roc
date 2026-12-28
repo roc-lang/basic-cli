@@ -1,5 +1,4 @@
-## Build a small full-screen snake game using terminal raw mode. The snake keeps
-## moving while it waits for the next key.
+## Build a small full-screen snake game using terminal raw mode.
 app [main!] { pf: platform "https://github.com/roc-lang/basic-cli/releases/download/0.29.0/9WyaGWRAjfxQYBS6Q1BkXR3F1mauDvLUzQDaQmLVAWWC.tar.zst" }
 
 import pf.Duration
