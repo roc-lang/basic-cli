@@ -111,6 +111,7 @@ platform ""
 		"hosted_stdin_bytes": Host.stdin_bytes!,
 		"hosted_stdin_line": Host.stdin_line!,
 		"hosted_stdin_read_to_end": Host.stdin_read_to_end!,
+		"hosted_stdin_read_within": Host.stdin_read_within!,
 		"hosted_stdout_line": Host.stdout_line!,
 		"hosted_stdout_write": Host.stdout_write!,
 		"hosted_stdout_write_bytes": Host.stdout_write_bytes!,

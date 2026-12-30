@@ -71,6 +71,7 @@ class Console:
             record.EventType = KEY_EVENT
             record.KeyEvent.bKeyDown = key_down
             record.KeyEvent.wRepeatCount = 1
+            record.KeyEvent.wVirtualKeyCode = 13 if character == "\r" else 0
             record.KeyEvent.UnicodeChar = character
         written = wintypes.DWORD()
         if not self.kernel32.WriteConsoleInputW(self.handle, records, 2, ctypes.byref(written)):

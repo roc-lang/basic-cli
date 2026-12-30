@@ -88,6 +88,7 @@ Host :: [].{
 
 	stdin_line! : () => Try(List(U8), [EndOfInput, Interrupted, StdinErr(IOErr)])
 	stdin_bytes! : () => Try(List(U8), [EndOfInput, Interrupted, StdinErr(IOErr)])
+	stdin_read_within! : [Line, Chunk], U64 => Try(List(U8), [EndOfInput, Interrupted, NotReady, StdinErr(IOErr)])
 	stdin_read_to_end! : () => Try(List(U8), [Interrupted, StdinErr(IOErr)])
 
 	stdout_line! : Str => Try({}, [Interrupted, StdoutErr(IOErr)])
@@ -162,13 +163,6 @@ Host :: [].{
 	file_writer_write_utf8! : Resource.FileWriter, Str => Try({}, [FileErr(IOErr)])
 	file_writer_flush! : Resource.FileWriter => Try({}, [FileErr(IOErr)])
 
-	# `http_send_streaming!` returns once the status and headers have arrived;
-	# the second argument is the idle timeout in nanoseconds. `http_read_body!`
-	# reads from the one cursor the response's streams share: `Chunk` is the
-	# next non-empty chunk of at most 64 KiB; `ChunkWithin(nanos)` waits for it
-	# that long instead of the idle timeout, then gives `NotReady`; `ToEnd(max)`
-	# is everything unread, or `ReadLimitExceeded` once more than `max` bytes of
-	# it have arrived.
 	http_send_streaming! : InternalHttp.RequestToAndFromHost, [NoTimeout, After(U64)], [NoTimeout, At(U64)], Tls.Trust => Try(InternalHttp.StreamingResponseFromHost, InternalHttp.TransportErr)
 	http_read_body! : Resource.HttpResponse, [Chunk, ChunkWithin(U64), ToEnd(U64)] => Try(List(U8), [EndOfBody, NotReady, ReadLimitExceeded, HttpErr(InternalHttp.TransportErr)])
 	signal_catch! : List([Interrupt, Terminate(System.Unix), User1(System.Unix), User2(System.Unix), WindowResize(System.Unix)]) => Try({}, [SignalErr(IOErr)])
@@ -192,22 +186,10 @@ Host :: [].{
 	unix_socket_accept! : Resource.UnixSocketListener, [NoTimeout, After(U64)] => Try(Resource.UnixSocketConnection, [Closed, UnixSocketErr(IOErr)])
 	unix_socket_listener_close! : Resource.UnixSocketListener => Try({}, [UnixSocketErr(IOErr)])
 
-	# `http_start!` sends a request from a task on the HTTP runtime, which a
-	# background thread keeps running, and returns at once. Every failure of the request, including one to build it, is
-	# reported by `http_pending_wait!`; the error here means that no handle
-	# could be made. `http_pending_wait!` gives up at the `At` instant (the
-	# `monotonic_now!` clock) with `NotReady`, which keeps the request. Once the
-	# head has arrived, every wait returns it with the same body handle, and
-	# with the status and `Location` of each redirect followed so far, in
-	# order. `http_pending_follow!` replaces the request behind a handle by the
-	# next redirect hop and records the status and `Location` that led there.
 	http_start! : InternalHttp.RequestToAndFromHost, [NoTimeout, After(U64)], [NoTimeout, At(U64)], Tls.Trust => Try(Resource.HttpPending, List(U8))
 	http_pending_wait! : Resource.HttpPending, [NoTimeout, At(U64)] => Try([Ready({ response : InternalHttp.StreamingResponseFromHost, redirects : List((U16, Str)) }), NotReady], [Closed, HttpErr(InternalHttp.TransportErr)])
 	http_pending_follow! : Resource.HttpPending, InternalHttp.RequestToAndFromHost, U16, Str => {}
 	http_pending_close! : Resource.HttpPending => {}
 
-	# TLS over TCP. The timeout, in nanoseconds, bounds resolution, connecting
-	# and the handshake. `TlsErr` is a failed handshake, `BadPem` unusable trust
-	# roots, found before any network activity.
 	tcp_connect_tls! : Str, U16, U64, Tls.Trust => Try(Resource.TcpConnection, [TcpErr(IOErr), TlsErr(Tls.Err), BadPem(Str)])
 }

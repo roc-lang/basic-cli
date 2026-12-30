@@ -209,6 +209,9 @@ impl Child {
         if crate::signals::is_pending() {
             return Err(Error::Interrupted);
         }
+        if matches!(config.stdin, StdinMode::Inherit) {
+            crate::native_stdio::stop_reading();
+        }
         sync_task(async move { spawn(config).await.map_err(Error::Start) })
     }
     fn check_open(&self) -> Result<(), ChildError> {

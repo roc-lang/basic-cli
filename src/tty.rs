@@ -40,6 +40,8 @@ impl RawMode {
 static RAW_MODE: Mutex<RawMode> = Mutex::new(RawMode::new());
 
 pub(crate) fn enable_raw_mode() -> io::Result<()> {
+    // A read that is under way would keep the mode it started in.
+    crate::native_stdio::stop_reading();
     RAW_MODE
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -47,6 +49,7 @@ pub(crate) fn enable_raw_mode() -> io::Result<()> {
 }
 
 pub(crate) fn disable_raw_mode() -> io::Result<()> {
+    crate::native_stdio::stop_reading();
     RAW_MODE
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())

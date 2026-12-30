@@ -1,3 +1,4 @@
+import Duration
 import IOErr
 import Host
 
@@ -46,6 +47,54 @@ Stdin :: [].{
 	## to read keystrokes immediately instead of waiting for Enter.
 	bytes! : () => Try(List(U8), [EndOfInput, Interrupted, StdinErr(IOErr)])
 	bytes! = || widen_stdin_end_err(Host.stdin_bytes!())
+
+	## Read one line like [`line!`](#Stdin.line!), waiting up to `wait` for it:
+	## `Ready(line)`, or `NotReady` if no whole line arrived in time. Nothing is
+	## lost then: the part that has arrived stays buffered for later reads.
+	##
+	## Use this to do other work while waiting for a line. `Duration.zero`
+	## returns only a line that has already arrived.
+	##
+	## ```roc
+	## match Stdin.line_within!(Duration.millis(100)) {
+	##     Ok(Ready(line)) => handle!(line)?
+	##     Ok(NotReady) => show_progress!()?
+	##     Err(EndOfInput) => break
+	##     Err(err) => { return Err(err) }
+	## }
+	## ```
+	##
+	## In a Windows console, starting a command that inherits standard input, or
+	## changing raw mode, discards a line that is only partly typed.
+	line_within! : Duration => Try([Ready(Str), NotReady], [EndOfInput, Interrupted, BadUtf8({ problem : Str.Utf8Problem, index : U64 }), StdinErr(IOErr)])
+	line_within! = |wait|
+		match Host.stdin_read_within!(Line, wait.to_nanos()) {
+			Ok(bytes) => {
+				line = Str.from_utf8(bytes)?
+				Ok(Ready(line))
+			}
+			Err(NotReady) => Ok(NotReady)
+			Err(EndOfInput) => Err(EndOfInput)
+			Err(Interrupted) => Err(Interrupted)
+			Err(StdinErr(err)) => Err(StdinErr(err))
+		}
+
+	## Read bytes like [`bytes!`](#Stdin.bytes!), waiting up to `wait` for them:
+	## `Ready(bytes)` with 1 to 16,384 bytes, or `NotReady` if none arrived in
+	## time.
+	##
+	## With [`Tty.enable_raw_mode!`](../Tty/#Tty.enable_raw_mode!), this reads
+	## keystrokes in an app that also has to redraw or wait for something else.
+	## `Duration.zero` returns only bytes that have already arrived.
+	bytes_within! : Duration => Try([Ready(List(U8)), NotReady], [EndOfInput, Interrupted, StdinErr(IOErr)])
+	bytes_within! = |wait|
+		match Host.stdin_read_within!(Chunk, wait.to_nanos()) {
+			Ok(bytes) => Ok(Ready(bytes))
+			Err(NotReady) => Ok(NotReady)
+			Err(EndOfInput) => Err(EndOfInput)
+			Err(Interrupted) => Err(Interrupted)
+			Err(StdinErr(err)) => Err(StdinErr(err))
+		}
 
 	## Read all remaining bytes from standard input until EOF.
 	##

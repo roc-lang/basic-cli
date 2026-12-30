@@ -1,6 +1,7 @@
 ## Build a small full-screen snake game using terminal raw mode.
 app [main!] { pf: platform "https://github.com/roc-lang/basic-cli/releases/download/0.29.0/9WyaGWRAjfxQYBS6Q1BkXR3F1mauDvLUzQDaQmLVAWWC.tar.zst" }
 
+import pf.Duration
 import pf.OsStr
 import pf.Stdin
 import pf.Stdout
@@ -64,7 +65,11 @@ game_loop! = |state| {
 	} else {
 		draw_game!(state)?
 
-		input_bytes = Stdin.bytes!()?
+		# Move on after 200 milliseconds, or at once when a key is pressed.
+		input_bytes = match Stdin.bytes_within!(Duration.millis(200))? {
+			Ready(bytes) => bytes
+			NotReady => []
+		}
 		new_state = update_game(apply_input(state, input_bytes))
 
 		game_loop!(new_state)

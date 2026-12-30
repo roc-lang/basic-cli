@@ -6259,6 +6259,245 @@ const _: () = assert!(core::mem::offset_of!(EndOfInputOrInterruptedOrStdinErr, t
 /// Tag discriminant for Try.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostStdinReadWithinResultTag {
+    Err = 0,
+    Ok = 1,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union HostStdinReadWithinResultPayload {
+    pub err: core::mem::ManuallyDrop<EndOfInputOrInterruptedOrNotReadyOrStdinErr>,
+    pub ok: core::mem::ManuallyDrop<RocListWith<u8, false>>,
+}
+
+#[cfg(target_pointer_width = "32")]
+#[repr(align(4))]
+#[derive(Clone, Copy)]
+pub struct HostStdinReadWithinResultPayloadAlignment;
+
+/// Tag union: Try
+#[cfg(target_pointer_width = "32")]
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct HostStdinReadWithinResult {
+    pub _payload_alignment: [HostStdinReadWithinResultPayloadAlignment; 0],
+    pub payload: [u8; 20],
+    pub tag: HostStdinReadWithinResultTag,
+}
+
+/// Tag union: Try
+#[cfg(not(target_pointer_width = "32"))]
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct HostStdinReadWithinResult {
+    pub payload: HostStdinReadWithinResultPayload,
+    pub tag: HostStdinReadWithinResultTag,
+}
+
+impl HostStdinReadWithinResult {
+    /// Borrow the `Err` payload without creating another owner.
+    ///
+    /// # Safety
+    /// `self.tag` must be `HostStdinReadWithinResultTag::Err` and the payload must still be initialized.
+    #[cfg(target_pointer_width = "32")]
+    pub unsafe fn borrow_payload_err_unchecked(&self) -> &EndOfInputOrInterruptedOrNotReadyOrStdinErr {
+        unsafe { &*(self.payload.as_ptr() as *const EndOfInputOrInterruptedOrNotReadyOrStdinErr) }
+    }
+
+    /// Borrow the `Err` payload without creating another owner.
+    ///
+    /// # Safety
+    /// `self.tag` must be `HostStdinReadWithinResultTag::Err` and the payload must still be initialized.
+    #[cfg(not(target_pointer_width = "32"))]
+    pub unsafe fn borrow_payload_err_unchecked(&self) -> &EndOfInputOrInterruptedOrNotReadyOrStdinErr {
+        unsafe { &*(&self.payload.err as *const core::mem::ManuallyDrop<EndOfInputOrInterruptedOrNotReadyOrStdinErr> as *const EndOfInputOrInterruptedOrNotReadyOrStdinErr) }
+    }
+
+    /// Move the `Err` payload out of one owned tag-union shell.
+    ///
+    /// # Safety
+    /// `self.tag` must be `HostStdinReadWithinResultTag::Err`. After this call, `self` is logically uninitialized and must not be read or destroyed.
+    #[cfg(target_pointer_width = "32")]
+    pub unsafe fn take_payload_err_unchecked(&mut self) -> EndOfInputOrInterruptedOrNotReadyOrStdinErr {
+        unsafe { core::ptr::read(self.payload.as_ptr() as *const EndOfInputOrInterruptedOrNotReadyOrStdinErr) }
+    }
+
+    /// Move the `Err` payload out of one owned tag-union shell.
+    ///
+    /// # Safety
+    /// `self.tag` must be `HostStdinReadWithinResultTag::Err`. After this call, `self` is logically uninitialized and must not be read or destroyed.
+    #[cfg(not(target_pointer_width = "32"))]
+    pub unsafe fn take_payload_err_unchecked(&mut self) -> EndOfInputOrInterruptedOrNotReadyOrStdinErr {
+        unsafe { core::mem::ManuallyDrop::take(&mut self.payload.err) }
+    }
+
+    /// Borrow the `Ok` payload without creating another owner.
+    ///
+    /// # Safety
+    /// `self.tag` must be `HostStdinReadWithinResultTag::Ok` and the payload must still be initialized.
+    #[cfg(target_pointer_width = "32")]
+    pub unsafe fn borrow_payload_ok_unchecked(&self) -> &RocListWith<u8, false> {
+        unsafe { &*(self.payload.as_ptr() as *const RocListWith<u8, false>) }
+    }
+
+    /// Borrow the `Ok` payload without creating another owner.
+    ///
+    /// # Safety
+    /// `self.tag` must be `HostStdinReadWithinResultTag::Ok` and the payload must still be initialized.
+    #[cfg(not(target_pointer_width = "32"))]
+    pub unsafe fn borrow_payload_ok_unchecked(&self) -> &RocListWith<u8, false> {
+        unsafe { &*(&self.payload.ok as *const core::mem::ManuallyDrop<RocListWith<u8, false>> as *const RocListWith<u8, false>) }
+    }
+
+    /// Move the `Ok` payload out of one owned tag-union shell.
+    ///
+    /// # Safety
+    /// `self.tag` must be `HostStdinReadWithinResultTag::Ok`. After this call, `self` is logically uninitialized and must not be read or destroyed.
+    #[cfg(target_pointer_width = "32")]
+    pub unsafe fn take_payload_ok_unchecked(&mut self) -> RocListWith<u8, false> {
+        unsafe { core::ptr::read(self.payload.as_ptr() as *const RocListWith<u8, false>) }
+    }
+
+    /// Move the `Ok` payload out of one owned tag-union shell.
+    ///
+    /// # Safety
+    /// `self.tag` must be `HostStdinReadWithinResultTag::Ok`. After this call, `self` is logically uninitialized and must not be read or destroyed.
+    #[cfg(not(target_pointer_width = "32"))]
+    pub unsafe fn take_payload_ok_unchecked(&mut self) -> RocListWith<u8, false> {
+        unsafe { core::mem::ManuallyDrop::take(&mut self.payload.ok) }
+    }
+
+}
+
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(core::mem::size_of::<HostStdinReadWithinResult>() == 48, "HostStdinReadWithinResult size mismatch");
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(core::mem::align_of::<HostStdinReadWithinResult>() == 8, "HostStdinReadWithinResult alignment mismatch");
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(core::mem::offset_of!(HostStdinReadWithinResult, tag) == 40, "HostStdinReadWithinResult tag offset mismatch");
+#[cfg(target_pointer_width = "32")]
+const _: () = assert!(core::mem::size_of::<HostStdinReadWithinResult>() == 24, "HostStdinReadWithinResult size mismatch");
+#[cfg(target_pointer_width = "32")]
+const _: () = assert!(core::mem::align_of::<HostStdinReadWithinResult>() == 4, "HostStdinReadWithinResult alignment mismatch");
+#[cfg(target_pointer_width = "32")]
+const _: () = assert!(core::mem::offset_of!(HostStdinReadWithinResult, tag) == 20, "HostStdinReadWithinResult tag offset mismatch");
+
+/// Tag discriminant for EndOfInputOrInterruptedOrNotReadyOrStdinErr.
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EndOfInputOrInterruptedOrNotReadyOrStdinErrTag {
+    EndOfInput = 0,
+    Interrupted = 1,
+    NotReady = 2,
+    StdinErr = 3,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union EndOfInputOrInterruptedOrNotReadyOrStdinErrPayload {
+    pub end_of_input: [u8; 0],
+    pub interrupted: [u8; 0],
+    pub not_ready: [u8; 0],
+    pub stdin_err: core::mem::ManuallyDrop<IOErr>,
+}
+
+#[cfg(target_pointer_width = "32")]
+#[repr(align(4))]
+#[derive(Clone, Copy)]
+pub struct EndOfInputOrInterruptedOrNotReadyOrStdinErrPayloadAlignment;
+
+/// Tag union: EndOfInputOrInterruptedOrNotReadyOrStdinErr
+#[cfg(target_pointer_width = "32")]
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct EndOfInputOrInterruptedOrNotReadyOrStdinErr {
+    pub _payload_alignment: [EndOfInputOrInterruptedOrNotReadyOrStdinErrPayloadAlignment; 0],
+    pub payload: [u8; 16],
+    pub tag: EndOfInputOrInterruptedOrNotReadyOrStdinErrTag,
+}
+
+/// Tag union: EndOfInputOrInterruptedOrNotReadyOrStdinErr
+#[cfg(not(target_pointer_width = "32"))]
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct EndOfInputOrInterruptedOrNotReadyOrStdinErr {
+    pub payload: EndOfInputOrInterruptedOrNotReadyOrStdinErrPayload,
+    pub tag: EndOfInputOrInterruptedOrNotReadyOrStdinErrTag,
+}
+
+impl EndOfInputOrInterruptedOrNotReadyOrStdinErr {
+    /// Borrow the `StdinErr` payload without creating another owner.
+    ///
+    /// # Safety
+    /// `self.tag` must be `EndOfInputOrInterruptedOrNotReadyOrStdinErrTag::StdinErr` and the payload must still be initialized.
+    #[cfg(target_pointer_width = "32")]
+    pub unsafe fn borrow_payload_stdin_err_unchecked(&self) -> &IOErr {
+        unsafe { &*(self.payload.as_ptr() as *const IOErr) }
+    }
+
+    /// Borrow the `StdinErr` payload without creating another owner.
+    ///
+    /// # Safety
+    /// `self.tag` must be `EndOfInputOrInterruptedOrNotReadyOrStdinErrTag::StdinErr` and the payload must still be initialized.
+    #[cfg(not(target_pointer_width = "32"))]
+    pub unsafe fn borrow_payload_stdin_err_unchecked(&self) -> &IOErr {
+        unsafe { &*(&self.payload.stdin_err as *const core::mem::ManuallyDrop<IOErr> as *const IOErr) }
+    }
+
+    /// Move the `StdinErr` payload out of one owned tag-union shell.
+    ///
+    /// # Safety
+    /// `self.tag` must be `EndOfInputOrInterruptedOrNotReadyOrStdinErrTag::StdinErr`. After this call, `self` is logically uninitialized and must not be read or destroyed.
+    #[cfg(target_pointer_width = "32")]
+    pub unsafe fn take_payload_stdin_err_unchecked(&mut self) -> IOErr {
+        unsafe { core::ptr::read(self.payload.as_ptr() as *const IOErr) }
+    }
+
+    /// Move the `StdinErr` payload out of one owned tag-union shell.
+    ///
+    /// # Safety
+    /// `self.tag` must be `EndOfInputOrInterruptedOrNotReadyOrStdinErrTag::StdinErr`. After this call, `self` is logically uninitialized and must not be read or destroyed.
+    #[cfg(not(target_pointer_width = "32"))]
+    pub unsafe fn take_payload_stdin_err_unchecked(&mut self) -> IOErr {
+        unsafe { core::mem::ManuallyDrop::take(&mut self.payload.stdin_err) }
+    }
+
+}
+
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(core::mem::size_of::<EndOfInputOrInterruptedOrNotReadyOrStdinErr>() == 40, "EndOfInputOrInterruptedOrNotReadyOrStdinErr size mismatch");
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(core::mem::align_of::<EndOfInputOrInterruptedOrNotReadyOrStdinErr>() == 8, "EndOfInputOrInterruptedOrNotReadyOrStdinErr alignment mismatch");
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(core::mem::offset_of!(EndOfInputOrInterruptedOrNotReadyOrStdinErr, tag) == 32, "EndOfInputOrInterruptedOrNotReadyOrStdinErr tag offset mismatch");
+#[cfg(target_pointer_width = "32")]
+const _: () = assert!(core::mem::size_of::<EndOfInputOrInterruptedOrNotReadyOrStdinErr>() == 20, "EndOfInputOrInterruptedOrNotReadyOrStdinErr size mismatch");
+#[cfg(target_pointer_width = "32")]
+const _: () = assert!(core::mem::align_of::<EndOfInputOrInterruptedOrNotReadyOrStdinErr>() == 4, "EndOfInputOrInterruptedOrNotReadyOrStdinErr alignment mismatch");
+#[cfg(target_pointer_width = "32")]
+const _: () = assert!(core::mem::offset_of!(EndOfInputOrInterruptedOrNotReadyOrStdinErr, tag) == 16, "EndOfInputOrInterruptedOrNotReadyOrStdinErr tag offset mismatch");
+
+/// Tag union: ChunkOrLine
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChunkOrLine {
+    Chunk = 0,
+    Line = 1,
+}
+
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(core::mem::size_of::<ChunkOrLine>() == 1, "ChunkOrLine size mismatch");
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(core::mem::align_of::<ChunkOrLine>() == 1, "ChunkOrLine alignment mismatch");
+#[cfg(target_pointer_width = "32")]
+const _: () = assert!(core::mem::size_of::<ChunkOrLine>() == 1, "ChunkOrLine size mismatch");
+#[cfg(target_pointer_width = "32")]
+const _: () = assert!(core::mem::align_of::<ChunkOrLine>() == 1, "ChunkOrLine alignment mismatch");
+
+/// Tag discriminant for Try.
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HostStdinReadToEndResultTag {
     Err = 0,
     Ok = 1,
@@ -12651,7 +12890,7 @@ const _: () = assert!(core::mem::offset_of!(HostSignalCatchResult, tag) == 16, "
 /// Tag discriminant for InterruptOrTerminateOrUser1OrUser2OrWindowResize.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388Tag {
+pub enum InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394Tag {
     Interrupt = 0,
     Terminate = 1,
     User1 = 2,
@@ -12661,7 +12900,7 @@ pub enum InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388Tag {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub union InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388Payload {
+pub union InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394Payload {
     pub interrupt: [u8; 0],
     pub terminate: core::mem::ManuallyDrop<SystemUnix>,
     pub user1: core::mem::ManuallyDrop<SystemUnix>,
@@ -12672,32 +12911,32 @@ pub union InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388Payload {
 #[cfg(target_pointer_width = "32")]
 #[repr(align(1))]
 #[derive(Clone, Copy)]
-pub struct InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388PayloadAlignment;
+pub struct InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394PayloadAlignment;
 
 /// Tag union: InterruptOrTerminateOrUser1OrUser2OrWindowResize
 #[cfg(target_pointer_width = "32")]
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388 {
-    pub _payload_alignment: [InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388PayloadAlignment; 0],
+pub struct InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394 {
+    pub _payload_alignment: [InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394PayloadAlignment; 0],
     pub payload: [u8; 1],
-    pub tag: InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388Tag,
+    pub tag: InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394Tag,
 }
 
 /// Tag union: InterruptOrTerminateOrUser1OrUser2OrWindowResize
 #[cfg(not(target_pointer_width = "32"))]
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388 {
-    pub payload: InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388Payload,
-    pub tag: InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388Tag,
+pub struct InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394 {
+    pub payload: InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394Payload,
+    pub tag: InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394Tag,
 }
 
-impl InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388 {
+impl InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394 {
     /// Borrow the `Terminate` payload without creating another owner.
     ///
     /// # Safety
-    /// `self.tag` must be `InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388Tag::Terminate` and the payload must still be initialized.
+    /// `self.tag` must be `InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394Tag::Terminate` and the payload must still be initialized.
     #[cfg(target_pointer_width = "32")]
     pub unsafe fn borrow_payload_terminate_unchecked(&self) -> &SystemUnix {
         unsafe { &*(self.payload.as_ptr() as *const SystemUnix) }
@@ -12706,7 +12945,7 @@ impl InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388 {
     /// Borrow the `Terminate` payload without creating another owner.
     ///
     /// # Safety
-    /// `self.tag` must be `InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388Tag::Terminate` and the payload must still be initialized.
+    /// `self.tag` must be `InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394Tag::Terminate` and the payload must still be initialized.
     #[cfg(not(target_pointer_width = "32"))]
     pub unsafe fn borrow_payload_terminate_unchecked(&self) -> &SystemUnix {
         unsafe { &*(&self.payload.terminate as *const core::mem::ManuallyDrop<SystemUnix> as *const SystemUnix) }
@@ -12715,7 +12954,7 @@ impl InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388 {
     /// Move the `Terminate` payload out of one owned tag-union shell.
     ///
     /// # Safety
-    /// `self.tag` must be `InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388Tag::Terminate`. After this call, `self` is logically uninitialized and must not be read or destroyed.
+    /// `self.tag` must be `InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394Tag::Terminate`. After this call, `self` is logically uninitialized and must not be read or destroyed.
     #[cfg(target_pointer_width = "32")]
     pub unsafe fn take_payload_terminate_unchecked(&mut self) -> SystemUnix {
         unsafe { core::ptr::read(self.payload.as_ptr() as *const SystemUnix) }
@@ -12724,7 +12963,7 @@ impl InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388 {
     /// Move the `Terminate` payload out of one owned tag-union shell.
     ///
     /// # Safety
-    /// `self.tag` must be `InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388Tag::Terminate`. After this call, `self` is logically uninitialized and must not be read or destroyed.
+    /// `self.tag` must be `InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394Tag::Terminate`. After this call, `self` is logically uninitialized and must not be read or destroyed.
     #[cfg(not(target_pointer_width = "32"))]
     pub unsafe fn take_payload_terminate_unchecked(&mut self) -> SystemUnix {
         unsafe { core::mem::ManuallyDrop::take(&mut self.payload.terminate) }
@@ -12733,7 +12972,7 @@ impl InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388 {
     /// Borrow the `User1` payload without creating another owner.
     ///
     /// # Safety
-    /// `self.tag` must be `InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388Tag::User1` and the payload must still be initialized.
+    /// `self.tag` must be `InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394Tag::User1` and the payload must still be initialized.
     #[cfg(target_pointer_width = "32")]
     pub unsafe fn borrow_payload_user1_unchecked(&self) -> &SystemUnix {
         unsafe { &*(self.payload.as_ptr() as *const SystemUnix) }
@@ -12742,7 +12981,7 @@ impl InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388 {
     /// Borrow the `User1` payload without creating another owner.
     ///
     /// # Safety
-    /// `self.tag` must be `InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388Tag::User1` and the payload must still be initialized.
+    /// `self.tag` must be `InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394Tag::User1` and the payload must still be initialized.
     #[cfg(not(target_pointer_width = "32"))]
     pub unsafe fn borrow_payload_user1_unchecked(&self) -> &SystemUnix {
         unsafe { &*(&self.payload.user1 as *const core::mem::ManuallyDrop<SystemUnix> as *const SystemUnix) }
@@ -12751,7 +12990,7 @@ impl InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388 {
     /// Move the `User1` payload out of one owned tag-union shell.
     ///
     /// # Safety
-    /// `self.tag` must be `InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388Tag::User1`. After this call, `self` is logically uninitialized and must not be read or destroyed.
+    /// `self.tag` must be `InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394Tag::User1`. After this call, `self` is logically uninitialized and must not be read or destroyed.
     #[cfg(target_pointer_width = "32")]
     pub unsafe fn take_payload_user1_unchecked(&mut self) -> SystemUnix {
         unsafe { core::ptr::read(self.payload.as_ptr() as *const SystemUnix) }
@@ -12760,7 +12999,7 @@ impl InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388 {
     /// Move the `User1` payload out of one owned tag-union shell.
     ///
     /// # Safety
-    /// `self.tag` must be `InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388Tag::User1`. After this call, `self` is logically uninitialized and must not be read or destroyed.
+    /// `self.tag` must be `InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394Tag::User1`. After this call, `self` is logically uninitialized and must not be read or destroyed.
     #[cfg(not(target_pointer_width = "32"))]
     pub unsafe fn take_payload_user1_unchecked(&mut self) -> SystemUnix {
         unsafe { core::mem::ManuallyDrop::take(&mut self.payload.user1) }
@@ -12769,7 +13008,7 @@ impl InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388 {
     /// Borrow the `User2` payload without creating another owner.
     ///
     /// # Safety
-    /// `self.tag` must be `InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388Tag::User2` and the payload must still be initialized.
+    /// `self.tag` must be `InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394Tag::User2` and the payload must still be initialized.
     #[cfg(target_pointer_width = "32")]
     pub unsafe fn borrow_payload_user2_unchecked(&self) -> &SystemUnix {
         unsafe { &*(self.payload.as_ptr() as *const SystemUnix) }
@@ -12778,7 +13017,7 @@ impl InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388 {
     /// Borrow the `User2` payload without creating another owner.
     ///
     /// # Safety
-    /// `self.tag` must be `InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388Tag::User2` and the payload must still be initialized.
+    /// `self.tag` must be `InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394Tag::User2` and the payload must still be initialized.
     #[cfg(not(target_pointer_width = "32"))]
     pub unsafe fn borrow_payload_user2_unchecked(&self) -> &SystemUnix {
         unsafe { &*(&self.payload.user2 as *const core::mem::ManuallyDrop<SystemUnix> as *const SystemUnix) }
@@ -12787,7 +13026,7 @@ impl InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388 {
     /// Move the `User2` payload out of one owned tag-union shell.
     ///
     /// # Safety
-    /// `self.tag` must be `InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388Tag::User2`. After this call, `self` is logically uninitialized and must not be read or destroyed.
+    /// `self.tag` must be `InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394Tag::User2`. After this call, `self` is logically uninitialized and must not be read or destroyed.
     #[cfg(target_pointer_width = "32")]
     pub unsafe fn take_payload_user2_unchecked(&mut self) -> SystemUnix {
         unsafe { core::ptr::read(self.payload.as_ptr() as *const SystemUnix) }
@@ -12796,7 +13035,7 @@ impl InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388 {
     /// Move the `User2` payload out of one owned tag-union shell.
     ///
     /// # Safety
-    /// `self.tag` must be `InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388Tag::User2`. After this call, `self` is logically uninitialized and must not be read or destroyed.
+    /// `self.tag` must be `InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394Tag::User2`. After this call, `self` is logically uninitialized and must not be read or destroyed.
     #[cfg(not(target_pointer_width = "32"))]
     pub unsafe fn take_payload_user2_unchecked(&mut self) -> SystemUnix {
         unsafe { core::mem::ManuallyDrop::take(&mut self.payload.user2) }
@@ -12805,7 +13044,7 @@ impl InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388 {
     /// Borrow the `WindowResize` payload without creating another owner.
     ///
     /// # Safety
-    /// `self.tag` must be `InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388Tag::WindowResize` and the payload must still be initialized.
+    /// `self.tag` must be `InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394Tag::WindowResize` and the payload must still be initialized.
     #[cfg(target_pointer_width = "32")]
     pub unsafe fn borrow_payload_window_resize_unchecked(&self) -> &SystemUnix {
         unsafe { &*(self.payload.as_ptr() as *const SystemUnix) }
@@ -12814,7 +13053,7 @@ impl InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388 {
     /// Borrow the `WindowResize` payload without creating another owner.
     ///
     /// # Safety
-    /// `self.tag` must be `InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388Tag::WindowResize` and the payload must still be initialized.
+    /// `self.tag` must be `InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394Tag::WindowResize` and the payload must still be initialized.
     #[cfg(not(target_pointer_width = "32"))]
     pub unsafe fn borrow_payload_window_resize_unchecked(&self) -> &SystemUnix {
         unsafe { &*(&self.payload.window_resize as *const core::mem::ManuallyDrop<SystemUnix> as *const SystemUnix) }
@@ -12823,7 +13062,7 @@ impl InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388 {
     /// Move the `WindowResize` payload out of one owned tag-union shell.
     ///
     /// # Safety
-    /// `self.tag` must be `InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388Tag::WindowResize`. After this call, `self` is logically uninitialized and must not be read or destroyed.
+    /// `self.tag` must be `InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394Tag::WindowResize`. After this call, `self` is logically uninitialized and must not be read or destroyed.
     #[cfg(target_pointer_width = "32")]
     pub unsafe fn take_payload_window_resize_unchecked(&mut self) -> SystemUnix {
         unsafe { core::ptr::read(self.payload.as_ptr() as *const SystemUnix) }
@@ -12832,7 +13071,7 @@ impl InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388 {
     /// Move the `WindowResize` payload out of one owned tag-union shell.
     ///
     /// # Safety
-    /// `self.tag` must be `InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388Tag::WindowResize`. After this call, `self` is logically uninitialized and must not be read or destroyed.
+    /// `self.tag` must be `InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394Tag::WindowResize`. After this call, `self` is logically uninitialized and must not be read or destroyed.
     #[cfg(not(target_pointer_width = "32"))]
     pub unsafe fn take_payload_window_resize_unchecked(&mut self) -> SystemUnix {
         unsafe { core::mem::ManuallyDrop::take(&mut self.payload.window_resize) }
@@ -12841,22 +13080,22 @@ impl InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388 {
 }
 
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(core::mem::size_of::<InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388>() == 2, "InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388 size mismatch");
+const _: () = assert!(core::mem::size_of::<InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394>() == 2, "InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394 size mismatch");
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(core::mem::align_of::<InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388>() == 1, "InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388 alignment mismatch");
+const _: () = assert!(core::mem::align_of::<InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394>() == 1, "InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394 alignment mismatch");
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(core::mem::offset_of!(InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388, tag) == 1, "InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388 tag offset mismatch");
+const _: () = assert!(core::mem::offset_of!(InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394, tag) == 1, "InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394 tag offset mismatch");
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(core::mem::size_of::<InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388>() == 2, "InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388 size mismatch");
+const _: () = assert!(core::mem::size_of::<InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394>() == 2, "InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394 size mismatch");
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(core::mem::align_of::<InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388>() == 1, "InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388 alignment mismatch");
+const _: () = assert!(core::mem::align_of::<InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394>() == 1, "InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394 alignment mismatch");
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(core::mem::offset_of!(InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388, tag) == 1, "InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388 tag offset mismatch");
+const _: () = assert!(core::mem::offset_of!(InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394, tag) == 1, "InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394 tag offset mismatch");
 
 /// Tag union: InterruptOrTerminateOrUser1OrUser2OrWindowResize
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum InterruptOrTerminateOrUser1OrUser2OrWindowResizeType392 {
+pub enum InterruptOrTerminateOrUser1OrUser2OrWindowResizeType398 {
     Interrupt = 0,
     Terminate = 1,
     User1 = 2,
@@ -12865,25 +13104,25 @@ pub enum InterruptOrTerminateOrUser1OrUser2OrWindowResizeType392 {
 }
 
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(core::mem::size_of::<InterruptOrTerminateOrUser1OrUser2OrWindowResizeType392>() == 1, "InterruptOrTerminateOrUser1OrUser2OrWindowResizeType392 size mismatch");
+const _: () = assert!(core::mem::size_of::<InterruptOrTerminateOrUser1OrUser2OrWindowResizeType398>() == 1, "InterruptOrTerminateOrUser1OrUser2OrWindowResizeType398 size mismatch");
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(core::mem::align_of::<InterruptOrTerminateOrUser1OrUser2OrWindowResizeType392>() == 1, "InterruptOrTerminateOrUser1OrUser2OrWindowResizeType392 alignment mismatch");
+const _: () = assert!(core::mem::align_of::<InterruptOrTerminateOrUser1OrUser2OrWindowResizeType398>() == 1, "InterruptOrTerminateOrUser1OrUser2OrWindowResizeType398 alignment mismatch");
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(core::mem::size_of::<InterruptOrTerminateOrUser1OrUser2OrWindowResizeType392>() == 1, "InterruptOrTerminateOrUser1OrUser2OrWindowResizeType392 size mismatch");
+const _: () = assert!(core::mem::size_of::<InterruptOrTerminateOrUser1OrUser2OrWindowResizeType398>() == 1, "InterruptOrTerminateOrUser1OrUser2OrWindowResizeType398 size mismatch");
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(core::mem::align_of::<InterruptOrTerminateOrUser1OrUser2OrWindowResizeType392>() == 1, "InterruptOrTerminateOrUser1OrUser2OrWindowResizeType392 alignment mismatch");
+const _: () = assert!(core::mem::align_of::<InterruptOrTerminateOrUser1OrUser2OrWindowResizeType398>() == 1, "InterruptOrTerminateOrUser1OrUser2OrWindowResizeType398 alignment mismatch");
 
 /// Tag discriminant for FailedOrInterrupted.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FailedOrInterruptedType394Tag {
+pub enum FailedOrInterruptedType400Tag {
     Failed = 0,
     Interrupted = 1,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub union FailedOrInterruptedType394Payload {
+pub union FailedOrInterruptedType400Payload {
     pub failed: core::mem::ManuallyDrop<IOErr>,
     pub interrupted: [u8; 0],
 }
@@ -12891,32 +13130,32 @@ pub union FailedOrInterruptedType394Payload {
 #[cfg(target_pointer_width = "32")]
 #[repr(align(4))]
 #[derive(Clone, Copy)]
-pub struct FailedOrInterruptedType394PayloadAlignment;
+pub struct FailedOrInterruptedType400PayloadAlignment;
 
 /// Tag union: FailedOrInterrupted
 #[cfg(target_pointer_width = "32")]
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct FailedOrInterruptedType394 {
-    pub _payload_alignment: [FailedOrInterruptedType394PayloadAlignment; 0],
+pub struct FailedOrInterruptedType400 {
+    pub _payload_alignment: [FailedOrInterruptedType400PayloadAlignment; 0],
     pub payload: [u8; 16],
-    pub tag: FailedOrInterruptedType394Tag,
+    pub tag: FailedOrInterruptedType400Tag,
 }
 
 /// Tag union: FailedOrInterrupted
 #[cfg(not(target_pointer_width = "32"))]
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct FailedOrInterruptedType394 {
-    pub payload: FailedOrInterruptedType394Payload,
-    pub tag: FailedOrInterruptedType394Tag,
+pub struct FailedOrInterruptedType400 {
+    pub payload: FailedOrInterruptedType400Payload,
+    pub tag: FailedOrInterruptedType400Tag,
 }
 
-impl FailedOrInterruptedType394 {
+impl FailedOrInterruptedType400 {
     /// Borrow the `Failed` payload without creating another owner.
     ///
     /// # Safety
-    /// `self.tag` must be `FailedOrInterruptedType394Tag::Failed` and the payload must still be initialized.
+    /// `self.tag` must be `FailedOrInterruptedType400Tag::Failed` and the payload must still be initialized.
     #[cfg(target_pointer_width = "32")]
     pub unsafe fn borrow_payload_failed_unchecked(&self) -> &IOErr {
         unsafe { &*(self.payload.as_ptr() as *const IOErr) }
@@ -12925,7 +13164,7 @@ impl FailedOrInterruptedType394 {
     /// Borrow the `Failed` payload without creating another owner.
     ///
     /// # Safety
-    /// `self.tag` must be `FailedOrInterruptedType394Tag::Failed` and the payload must still be initialized.
+    /// `self.tag` must be `FailedOrInterruptedType400Tag::Failed` and the payload must still be initialized.
     #[cfg(not(target_pointer_width = "32"))]
     pub unsafe fn borrow_payload_failed_unchecked(&self) -> &IOErr {
         unsafe { &*(&self.payload.failed as *const core::mem::ManuallyDrop<IOErr> as *const IOErr) }
@@ -12934,7 +13173,7 @@ impl FailedOrInterruptedType394 {
     /// Move the `Failed` payload out of one owned tag-union shell.
     ///
     /// # Safety
-    /// `self.tag` must be `FailedOrInterruptedType394Tag::Failed`. After this call, `self` is logically uninitialized and must not be read or destroyed.
+    /// `self.tag` must be `FailedOrInterruptedType400Tag::Failed`. After this call, `self` is logically uninitialized and must not be read or destroyed.
     #[cfg(target_pointer_width = "32")]
     pub unsafe fn take_payload_failed_unchecked(&mut self) -> IOErr {
         unsafe { core::ptr::read(self.payload.as_ptr() as *const IOErr) }
@@ -12943,7 +13182,7 @@ impl FailedOrInterruptedType394 {
     /// Move the `Failed` payload out of one owned tag-union shell.
     ///
     /// # Safety
-    /// `self.tag` must be `FailedOrInterruptedType394Tag::Failed`. After this call, `self` is logically uninitialized and must not be read or destroyed.
+    /// `self.tag` must be `FailedOrInterruptedType400Tag::Failed`. After this call, `self` is logically uninitialized and must not be read or destroyed.
     #[cfg(not(target_pointer_width = "32"))]
     pub unsafe fn take_payload_failed_unchecked(&mut self) -> IOErr {
         unsafe { core::mem::ManuallyDrop::take(&mut self.payload.failed) }
@@ -12952,17 +13191,17 @@ impl FailedOrInterruptedType394 {
 }
 
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(core::mem::size_of::<FailedOrInterruptedType394>() == 40, "FailedOrInterruptedType394 size mismatch");
+const _: () = assert!(core::mem::size_of::<FailedOrInterruptedType400>() == 40, "FailedOrInterruptedType400 size mismatch");
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(core::mem::align_of::<FailedOrInterruptedType394>() == 8, "FailedOrInterruptedType394 alignment mismatch");
+const _: () = assert!(core::mem::align_of::<FailedOrInterruptedType400>() == 8, "FailedOrInterruptedType400 alignment mismatch");
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(core::mem::offset_of!(FailedOrInterruptedType394, tag) == 32, "FailedOrInterruptedType394 tag offset mismatch");
+const _: () = assert!(core::mem::offset_of!(FailedOrInterruptedType400, tag) == 32, "FailedOrInterruptedType400 tag offset mismatch");
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(core::mem::size_of::<FailedOrInterruptedType394>() == 20, "FailedOrInterruptedType394 size mismatch");
+const _: () = assert!(core::mem::size_of::<FailedOrInterruptedType400>() == 20, "FailedOrInterruptedType400 size mismatch");
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(core::mem::align_of::<FailedOrInterruptedType394>() == 4, "FailedOrInterruptedType394 alignment mismatch");
+const _: () = assert!(core::mem::align_of::<FailedOrInterruptedType400>() == 4, "FailedOrInterruptedType400 alignment mismatch");
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(core::mem::offset_of!(FailedOrInterruptedType394, tag) == 16, "FailedOrInterruptedType394 tag offset mismatch");
+const _: () = assert!(core::mem::offset_of!(FailedOrInterruptedType400, tag) == 16, "FailedOrInterruptedType400 tag offset mismatch");
 
 /// Tag union: OwnerOnlyOrPublicRead
 #[repr(u8)]
@@ -16198,7 +16437,7 @@ pub struct HostPathTypeArgs {
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct HostSignalCatchArgs {
-    pub arg0: RocListWith<InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388, false>,
+    pub arg0: RocListWith<InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394, false>,
 }
 
 /// Arguments for Host.sleep_nanos!
@@ -16314,6 +16553,16 @@ pub struct HostStderrWriteArgs {
 #[derive(Clone, Copy)]
 pub struct HostStderrWriteBytesArgs {
     pub arg0: RocListWith<u8, false>,
+}
+
+/// Arguments for Host.stdin_read_within!
+/// Roc signature: [Chunk, Line], U64 => Try(List(U8), [EndOfInput, Interrupted, NotReady, StdinErr(IOErr)])
+/// Refcounted fields are owned by the hosted function.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct HostStdinReadWithinArgs {
+    pub arg0: ChunkOrLine,
+    pub arg1: u64,
 }
 
 /// Arguments for Host.stdout_line!
@@ -16642,9 +16891,9 @@ pub type HostChildWriteErrCmdErrTimedOut = AnonStruct3e7554e024207e25;
 pub type HostCmdExecArg2 = UnixBytesOrUtf8OrWindowsU16s;
 pub type HostCmdExecArg2Payload = UnixBytesOrUtf8OrWindowsU16sPayload;
 pub type HostCmdExecArg2Tag = UnixBytesOrUtf8OrWindowsU16sTag;
-pub type FailedOrInterrupted = FailedOrInterruptedType394;
-pub type FailedOrInterruptedPayload = FailedOrInterruptedType394Payload;
-pub type FailedOrInterruptedTag = FailedOrInterruptedType394Tag;
+pub type FailedOrInterrupted = FailedOrInterruptedType400;
+pub type FailedOrInterruptedPayload = FailedOrInterruptedType400Payload;
+pub type FailedOrInterruptedTag = FailedOrInterruptedType400Tag;
 pub type HostCmdRunArg0 = AnonStruct1027aaeb0344dea1;
 pub type HostCmdRunArg0Args = UnixBytesOrUtf8OrWindowsU16s;
 pub type HostCmdRunArg0ArgsPayload = UnixBytesOrUtf8OrWindowsU16sPayload;
@@ -16868,21 +17117,21 @@ pub type HostPathSymlinkResult = HostEnvSetCwdResult;
 pub type HostPathSymlinkResultPayload = HostEnvSetCwdResultPayload;
 pub type HostPathSymlinkResultTag = HostEnvSetCwdResultTag;
 pub type HostPathTypeOk = DirOrFileOrOtherOrSymLink;
-pub type HostSignalCatchArg0 = InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388;
-pub type HostSignalCatchArg0Payload = InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388Payload;
-pub type HostSignalCatchArg0Tag = InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388Tag;
+pub type HostSignalCatchArg0 = InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394;
+pub type HostSignalCatchArg0Payload = InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394Payload;
+pub type HostSignalCatchArg0Tag = InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394Tag;
 pub type HostSignalCatchArg0Terminate = SystemUnix;
 pub type HostSignalCatchArg0User1 = SystemUnix;
 pub type HostSignalCatchArg0User2 = SystemUnix;
 pub type HostSignalCatchArg0WindowResize = SystemUnix;
-pub type InterruptOrTerminateOrUser1OrUser2OrWindowResize = InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388;
-pub type InterruptOrTerminateOrUser1OrUser2OrWindowResizePayload = InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388Payload;
-pub type InterruptOrTerminateOrUser1OrUser2OrWindowResizeTag = InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388Tag;
+pub type InterruptOrTerminateOrUser1OrUser2OrWindowResize = InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394;
+pub type InterruptOrTerminateOrUser1OrUser2OrWindowResizePayload = InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394Payload;
+pub type InterruptOrTerminateOrUser1OrUser2OrWindowResizeTag = InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394Tag;
 pub type InterruptOrTerminateOrUser1OrUser2OrWindowResizeTerminate = SystemUnix;
 pub type InterruptOrTerminateOrUser1OrUser2OrWindowResizeUser1 = SystemUnix;
 pub type InterruptOrTerminateOrUser1OrUser2OrWindowResizeUser2 = SystemUnix;
 pub type InterruptOrTerminateOrUser1OrUser2OrWindowResizeWindowResize = SystemUnix;
-pub type HostSignalPoll = InterruptOrTerminateOrUser1OrUser2OrWindowResizeType392;
+pub type HostSignalPoll = InterruptOrTerminateOrUser1OrUser2OrWindowResizeType398;
 pub type HostSqliteCloseErr = AnonStruct8dda646697632dbf;
 pub type HostSqliteExecuteArg2 = BytesOrIntegerOrNullOrRealOrString;
 pub type HostSqliteExecuteArg2Payload = BytesOrIntegerOrNullOrRealOrStringPayload;
@@ -16958,6 +17207,9 @@ pub type HostStdinLineErrTag = EndOfInputOrInterruptedOrStdinErrTag;
 pub type HostStdinReadToEndErr = InterruptedOrStdinErr;
 pub type HostStdinReadToEndErrPayload = InterruptedOrStdinErrPayload;
 pub type HostStdinReadToEndErrTag = InterruptedOrStdinErrTag;
+pub type HostStdinReadWithinErr = EndOfInputOrInterruptedOrNotReadyOrStdinErr;
+pub type HostStdinReadWithinErrPayload = EndOfInputOrInterruptedOrNotReadyOrStdinErrPayload;
+pub type HostStdinReadWithinErrTag = EndOfInputOrInterruptedOrNotReadyOrStdinErrTag;
 pub type HostStdoutLineErr = InterruptedOrStdoutErr;
 pub type HostStdoutLineErrPayload = InterruptedOrStdoutErrPayload;
 pub type HostStdoutLineErrTag = InterruptedOrStdoutErrTag;
@@ -19115,6 +19367,131 @@ pub struct EndOfInputOrInterruptedOrStdinErrRelease;
 
 unsafe impl RocRelease<EndOfInputOrInterruptedOrStdinErr> for EndOfInputOrInterruptedOrStdinErrRelease {
     unsafe fn release(value: EndOfInputOrInterruptedOrStdinErr, roc_host: &RocHost) {
+        unsafe { value.decref(roc_host); }
+    }
+}
+
+impl HostStdinReadWithinResult {
+    /// Recursively decrement Roc-owned payloads.
+    ///
+    /// # Safety
+    /// `self` must own one live Roc reference for each refcounted payload.
+    pub unsafe fn decref(self, roc_host: &RocHost) {
+        let mut value = self;
+        let _ = roc_host;
+        match value.tag {
+            HostStdinReadWithinResultTag::Err => {
+                let payload = unsafe { value.take_payload_err_unchecked() };
+                unsafe { payload.decref(roc_host); }
+            },
+            HostStdinReadWithinResultTag::Ok => {
+                let payload = unsafe { value.take_payload_ok_unchecked() };
+                unsafe { payload.decref(roc_host); }
+            },
+        }
+    }
+
+    /// Increment Roc-owned payloads.
+    ///
+    /// # Safety
+    /// `self` must point at live Roc allocations. The retained references must
+    /// be balanced by later decrefs.
+    pub unsafe fn incref(self, amount: isize) {
+        let value = self;
+        let _ = amount;
+        match value.tag {
+            HostStdinReadWithinResultTag::Err => {
+                let payload = unsafe { core::ptr::read(value.borrow_payload_err_unchecked()) };
+                unsafe { payload.incref(amount); }
+            },
+            HostStdinReadWithinResultTag::Ok => {
+                let payload = unsafe { core::ptr::read(value.borrow_payload_ok_unchecked()) };
+                unsafe { payload.incref(amount); }
+            },
+        }
+    }
+}
+
+pub struct HostStdinReadWithinResultRelease;
+
+unsafe impl RocRelease<HostStdinReadWithinResult> for HostStdinReadWithinResultRelease {
+    unsafe fn release(value: HostStdinReadWithinResult, roc_host: &RocHost) {
+        unsafe { value.decref(roc_host); }
+    }
+}
+
+impl EndOfInputOrInterruptedOrNotReadyOrStdinErr {
+    /// Recursively decrement Roc-owned payloads.
+    ///
+    /// # Safety
+    /// `self` must own one live Roc reference for each refcounted payload.
+    pub unsafe fn decref(self, roc_host: &RocHost) {
+        let mut value = self;
+        let _ = roc_host;
+        match value.tag {
+            EndOfInputOrInterruptedOrNotReadyOrStdinErrTag::EndOfInput => {},
+            EndOfInputOrInterruptedOrNotReadyOrStdinErrTag::Interrupted => {},
+            EndOfInputOrInterruptedOrNotReadyOrStdinErrTag::NotReady => {},
+            EndOfInputOrInterruptedOrNotReadyOrStdinErrTag::StdinErr => {
+                let payload = unsafe { value.take_payload_stdin_err_unchecked() };
+                unsafe { payload.decref(roc_host); }
+            },
+        }
+    }
+
+    /// Increment Roc-owned payloads.
+    ///
+    /// # Safety
+    /// `self` must point at live Roc allocations. The retained references must
+    /// be balanced by later decrefs.
+    pub unsafe fn incref(self, amount: isize) {
+        let value = self;
+        let _ = amount;
+        match value.tag {
+            EndOfInputOrInterruptedOrNotReadyOrStdinErrTag::EndOfInput => {},
+            EndOfInputOrInterruptedOrNotReadyOrStdinErrTag::Interrupted => {},
+            EndOfInputOrInterruptedOrNotReadyOrStdinErrTag::NotReady => {},
+            EndOfInputOrInterruptedOrNotReadyOrStdinErrTag::StdinErr => {
+                let payload = unsafe { core::ptr::read(value.borrow_payload_stdin_err_unchecked()) };
+                unsafe { payload.incref(amount); }
+            },
+        }
+    }
+}
+
+pub struct EndOfInputOrInterruptedOrNotReadyOrStdinErrRelease;
+
+unsafe impl RocRelease<EndOfInputOrInterruptedOrNotReadyOrStdinErr> for EndOfInputOrInterruptedOrNotReadyOrStdinErrRelease {
+    unsafe fn release(value: EndOfInputOrInterruptedOrNotReadyOrStdinErr, roc_host: &RocHost) {
+        unsafe { value.decref(roc_host); }
+    }
+}
+
+impl ChunkOrLine {
+    /// Recursively decrement Roc-owned payloads.
+    ///
+    /// # Safety
+    /// `self` must own one live Roc reference for each refcounted payload.
+    pub unsafe fn decref(self, roc_host: &RocHost) {
+        let _ = self;
+        let _ = roc_host;
+    }
+
+    /// Increment Roc-owned payloads.
+    ///
+    /// # Safety
+    /// `self` must point at live Roc allocations. The retained references must
+    /// be balanced by later decrefs.
+    pub unsafe fn incref(self, amount: isize) {
+        let _ = self;
+        let _ = amount;
+    }
+}
+
+pub struct ChunkOrLineRelease;
+
+unsafe impl RocRelease<ChunkOrLine> for ChunkOrLineRelease {
+    unsafe fn release(value: ChunkOrLine, roc_host: &RocHost) {
         unsafe { value.decref(roc_host); }
     }
 }
@@ -22141,7 +22518,7 @@ unsafe impl RocRelease<HostSignalCatchResult> for HostSignalCatchResultRelease {
     }
 }
 
-impl InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388 {
+impl InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394 {
     /// Recursively decrement Roc-owned payloads.
     ///
     /// # Safety
@@ -22150,20 +22527,20 @@ impl InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388 {
         let mut value = self;
         let _ = roc_host;
         match value.tag {
-            InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388Tag::Interrupt => {},
-            InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388Tag::Terminate => {
+            InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394Tag::Interrupt => {},
+            InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394Tag::Terminate => {
                 let payload = unsafe { value.take_payload_terminate_unchecked() };
                 unsafe { payload.decref(roc_host); }
             },
-            InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388Tag::User1 => {
+            InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394Tag::User1 => {
                 let payload = unsafe { value.take_payload_user1_unchecked() };
                 unsafe { payload.decref(roc_host); }
             },
-            InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388Tag::User2 => {
+            InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394Tag::User2 => {
                 let payload = unsafe { value.take_payload_user2_unchecked() };
                 unsafe { payload.decref(roc_host); }
             },
-            InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388Tag::WindowResize => {
+            InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394Tag::WindowResize => {
                 let payload = unsafe { value.take_payload_window_resize_unchecked() };
                 unsafe { payload.decref(roc_host); }
             },
@@ -22179,20 +22556,20 @@ impl InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388 {
         let value = self;
         let _ = amount;
         match value.tag {
-            InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388Tag::Interrupt => {},
-            InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388Tag::Terminate => {
+            InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394Tag::Interrupt => {},
+            InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394Tag::Terminate => {
                 let payload = unsafe { core::ptr::read(value.borrow_payload_terminate_unchecked()) };
                 unsafe { payload.incref(amount); }
             },
-            InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388Tag::User1 => {
+            InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394Tag::User1 => {
                 let payload = unsafe { core::ptr::read(value.borrow_payload_user1_unchecked()) };
                 unsafe { payload.incref(amount); }
             },
-            InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388Tag::User2 => {
+            InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394Tag::User2 => {
                 let payload = unsafe { core::ptr::read(value.borrow_payload_user2_unchecked()) };
                 unsafe { payload.incref(amount); }
             },
-            InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388Tag::WindowResize => {
+            InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394Tag::WindowResize => {
                 let payload = unsafe { core::ptr::read(value.borrow_payload_window_resize_unchecked()) };
                 unsafe { payload.incref(amount); }
             },
@@ -22200,10 +22577,10 @@ impl InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388 {
     }
 }
 
-pub struct InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388Release;
+pub struct InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394Release;
 
-unsafe impl RocRelease<InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388> for InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388Release {
-    unsafe fn release(value: InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388, roc_host: &RocHost) {
+unsafe impl RocRelease<InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394> for InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394Release {
+    unsafe fn release(value: InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394, roc_host: &RocHost) {
         unsafe { value.decref(roc_host); }
     }
 }
@@ -22239,7 +22616,7 @@ unsafe impl RocRelease<SystemUnix> for SystemUnixRelease {
     }
 }
 
-impl InterruptOrTerminateOrUser1OrUser2OrWindowResizeType392 {
+impl InterruptOrTerminateOrUser1OrUser2OrWindowResizeType398 {
     /// Recursively decrement Roc-owned payloads.
     ///
     /// # Safety
@@ -22260,15 +22637,15 @@ impl InterruptOrTerminateOrUser1OrUser2OrWindowResizeType392 {
     }
 }
 
-pub struct InterruptOrTerminateOrUser1OrUser2OrWindowResizeType392Release;
+pub struct InterruptOrTerminateOrUser1OrUser2OrWindowResizeType398Release;
 
-unsafe impl RocRelease<InterruptOrTerminateOrUser1OrUser2OrWindowResizeType392> for InterruptOrTerminateOrUser1OrUser2OrWindowResizeType392Release {
-    unsafe fn release(value: InterruptOrTerminateOrUser1OrUser2OrWindowResizeType392, roc_host: &RocHost) {
+unsafe impl RocRelease<InterruptOrTerminateOrUser1OrUser2OrWindowResizeType398> for InterruptOrTerminateOrUser1OrUser2OrWindowResizeType398Release {
+    unsafe fn release(value: InterruptOrTerminateOrUser1OrUser2OrWindowResizeType398, roc_host: &RocHost) {
         unsafe { value.decref(roc_host); }
     }
 }
 
-impl FailedOrInterruptedType394 {
+impl FailedOrInterruptedType400 {
     /// Recursively decrement Roc-owned payloads.
     ///
     /// # Safety
@@ -22277,11 +22654,11 @@ impl FailedOrInterruptedType394 {
         let mut value = self;
         let _ = roc_host;
         match value.tag {
-            FailedOrInterruptedType394Tag::Failed => {
+            FailedOrInterruptedType400Tag::Failed => {
                 let payload = unsafe { value.take_payload_failed_unchecked() };
                 unsafe { payload.decref(roc_host); }
             },
-            FailedOrInterruptedType394Tag::Interrupted => {},
+            FailedOrInterruptedType400Tag::Interrupted => {},
         }
     }
 
@@ -22294,19 +22671,19 @@ impl FailedOrInterruptedType394 {
         let value = self;
         let _ = amount;
         match value.tag {
-            FailedOrInterruptedType394Tag::Failed => {
+            FailedOrInterruptedType400Tag::Failed => {
                 let payload = unsafe { core::ptr::read(value.borrow_payload_failed_unchecked()) };
                 unsafe { payload.incref(amount); }
             },
-            FailedOrInterruptedType394Tag::Interrupted => {},
+            FailedOrInterruptedType400Tag::Interrupted => {},
         }
     }
 }
 
-pub struct FailedOrInterruptedType394Release;
+pub struct FailedOrInterruptedType400Release;
 
-unsafe impl RocRelease<FailedOrInterruptedType394> for FailedOrInterruptedType394Release {
-    unsafe fn release(value: FailedOrInterruptedType394, roc_host: &RocHost) {
+unsafe impl RocRelease<FailedOrInterruptedType400> for FailedOrInterruptedType400Release {
+    unsafe fn release(value: FailedOrInterruptedType400, roc_host: &RocHost) {
         unsafe { value.decref(roc_host); }
     }
 }
@@ -23721,7 +24098,7 @@ unsafe extern "C" {
     ///     unsafe { arg1.decref(roc_host); }
     ///     unsafe { decref_list_of_unix_bytes_or_utf8or_windows_u16s(arg2, roc_host); }
     /// The result is owned by Roc: return exactly one owned reference.
-    pub fn hosted_cmd_exec(arg0: SystemUnix, arg1: UnixBytesOrUtf8OrWindowsU16s, arg2: RocList<UnixBytesOrUtf8OrWindowsU16s>) -> FailedOrInterruptedType394;
+    pub fn hosted_cmd_exec(arg0: SystemUnix, arg1: UnixBytesOrUtf8OrWindowsU16s, arg2: RocList<UnixBytesOrUtf8OrWindowsU16s>) -> FailedOrInterruptedType400;
 
     /// Hosted symbol for Host.cmd_run!
     /// Roc signature: { args : List([UnixBytes(List(U8)), Utf8(Str), WindowsU16s(List(U16))]), clear_envs : Bool, cwd : [Dir([UnixBytes(List(U8)), Utf8(Str), WindowsU16s(List(U16))]), Inherit], envs : List([UnixBytes(List(U8)), Utf8(Str), WindowsU16s(List(U16))]), manage_tree : Bool, output_limit : [MaxBytes(U64), NoLimit], pending_limit : U64, program : [UnixBytes(List(U8)), Utf8(Str), WindowsU16s(List(U16))], stderr : [Capture, File({ create_permissions : [Default, OwnerOnly, PublicRead], mode : [Append, RequireNew, Truncate], path : [UnixBytes(List(U8)), Utf8(Str), WindowsU16s(List(U16))] }), Inherit, MergeWithStdout, Null, Pipe, Tee], stdin : [Bytes(List(U8)), Inherit, Null, Pipe], stdout : [Capture, File({ create_permissions : [Default, OwnerOnly, PublicRead], mode : [Append, RequireNew, Truncate], path : [UnixBytes(List(U8)), Utf8(Str), WindowsU16s(List(U16))] }), Inherit, InheritStderr, Null, Pipe, Tee], timeout : [AfterNanos(U64), NoTimeout] } => Try({ status : [Exited(I32), Signaled(I32)], stderr_bytes : List(U8), stdout_bytes : List(U8) }, [CmdErr([IOErr(IOErr), OutputLimitExceeded({ stderr_bytes : List(U8), stdout_bytes : List(U8) }), StartFailed(IOErr), TimedOut({ stderr_bytes : List(U8), stdout_bytes : List(U8) })]), Interrupted])
@@ -24227,7 +24604,7 @@ unsafe extern "C" {
     /// moved into storage or into the result:
     ///     unsafe { arg0.decref(roc_host); }
     /// The result is owned by Roc: return exactly one owned reference.
-    pub fn hosted_signal_catch(arg0: RocListWith<InterruptOrTerminateOrUser1OrUser2OrWindowResizeType388, false>) -> HostSignalCatchResult;
+    pub fn hosted_signal_catch(arg0: RocListWith<InterruptOrTerminateOrUser1OrUser2OrWindowResizeType394, false>) -> HostSignalCatchResult;
 
     /// Hosted symbol for Host.signal_interrupted_exit_code!
     /// Roc signature: {} => I32
@@ -24236,7 +24613,7 @@ unsafe extern "C" {
     /// Hosted symbol for Host.signal_poll!
     /// Roc signature: {} => List([Interrupt, Terminate, User1, User2, WindowResize])
     /// The result is owned by Roc: return exactly one owned reference.
-    pub fn hosted_signal_poll() -> RocListWith<InterruptOrTerminateOrUser1OrUser2OrWindowResizeType392, false>;
+    pub fn hosted_signal_poll() -> RocListWith<InterruptOrTerminateOrUser1OrUser2OrWindowResizeType398, false>;
 
     /// Hosted symbol for Host.sleep_nanos!
     /// Roc signature: U64 => Try({}, [Interrupted])
@@ -24350,6 +24727,14 @@ unsafe extern "C" {
     /// Roc signature: {} => Try(List(U8), [Interrupted, StdinErr(IOErr)])
     /// The result is owned by Roc: return exactly one owned reference.
     pub fn hosted_stdin_read_to_end() -> HostStdinReadToEndResult;
+
+    /// Hosted symbol for Host.stdin_read_within!
+    /// Roc signature: [Chunk, Line], U64 => Try(List(U8), [EndOfInput, Interrupted, NotReady, StdinErr(IOErr)])
+    /// Owned arguments. Release each exactly once before returning, unless it is
+    /// moved into storage or into the result:
+    ///     unsafe { arg0.decref(roc_host); }
+    /// The result is owned by Roc: return exactly one owned reference.
+    pub fn hosted_stdin_read_within(arg0: ChunkOrLine, arg1: u64) -> HostStdinReadWithinResult;
 
     /// Hosted symbol for Host.stdout_line!
     /// Roc signature: Str => Try({}, [Interrupted, StdoutErr(IOErr)])
